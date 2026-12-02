@@ -31,16 +31,12 @@ function parsePlain(text: string): ParsedLine[] {
   let board: Board = "main";
   const lines = text.split("\n").map((l) => l.trim());
   const sawHeader = lines.some((l) => headerOf(l));
-  let blankSplit = false;
+  // Without headers, blank lines split the list into groups; what they mean is decided at the end.
+  const groups: ParsedLine[][] = [[]];
 
-  lines.forEach((raw, i) => {
+  lines.forEach((raw) => {
     if (!raw) {
-      // MTGO and some plain exports separate the sideboard with a blank line and no headers.
-      const rest = lines.slice(i + 1).filter(Boolean).length;
-      if (!sawHeader && out.length && rest && !blankSplit) {
-        blankSplit = true;
-        board = "side";
-      }
+      if (groups.at(-1)!.length) groups.push([]);
       return;
     }
     if (/^(\/\/|#)/.test(raw) && !headerOf(raw)) return;
@@ -64,11 +60,24 @@ function parsePlain(text: string): ParsedLine[] {
     line = line.replace(/\*[A-Z]+\*/gi, "").replace(/\[[^\]]*\]/g, "").replace(/\^[^^]*\^/g, "").replace(/\s#.*$/, "").trim();
     const m = line.match(/^(?:(\d+)\s*x?\s+)?(.+?)(?:\s+\(([A-Za-z0-9_]{2,6})\)(?:\s+([A-Za-z0-9★†-]+))?)?$/);
     if (!m || !m[2]) return;
-    out.push({
+    const parsed: ParsedLine = {
       qty: m[1] ? Number(m[1]) : 1, name: m[2].trim(), board: lineBoard, ...(m[3] ? { set: m[3].toLowerCase() } : {}), ...(m[4] ? { number: m[4] } : {}),
       ...(category && !/^(commander|maybeboard|sideboard)/i.test(category) ? { category } : {}),
-    });
+    };
+    out.push(parsed);
+    groups.at(-1)!.push(parsed);
   });
+
+  const filled = groups.filter((g) => g.length);
+  if (!sawHeader && filled.length > 1) {
+    const size = (g: ParsedLine[]) => g.reduce((n, l) => n + l.qty, 0);
+    const total = filled.reduce((n, g) => n + size(g), 0);
+    const alone = [filled[0]!, filled.at(-1)!].find((g) => size(g) <= 2);
+    // Commander lists often put the commander by itself at the top (or, from MTGO, at the bottom).
+    if (total >= 90 && alone) for (const l of alone) l.board = "commander";
+    // MTGO separates a 60-card deck from its sideboard with one blank line.
+    else if (total < 90 && filled.length === 2) for (const l of filled[1]!) if (l.board === "main") l.board = "side";
+  }
   return out;
 }
 
