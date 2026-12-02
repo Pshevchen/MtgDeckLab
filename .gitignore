@@ -1,0 +1,14 @@
+# Runtime data (card database, image cache, decks, settings incl. API key)
+/data/
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

@@ -1,0 +1,23 @@
+{
+  "name": "mtg-deck-lab",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "server": "node --disable-warning=ExperimentalWarning apps/server/src/main.ts",
+    "server:dev": "node --disable-warning=ExperimentalWarning --watch-path=apps/server/src --watch-path=packages/engine/src apps/server/src/main.ts",
+    "web": "npm run dev -w @mdl/web",
+    "build": "npm run build -w @mdl/web",
+    "typecheck": "tsc --noEmit -p packages/engine && tsc --noEmit -p apps/server && tsc --noEmit -p apps/web",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.1"
+  }
+}
