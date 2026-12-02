@@ -10,7 +10,7 @@
     "server:dev": "node --disable-warning=ExperimentalWarning --watch-path=apps/server/src --watch-path=packages/engine/src apps/server/src/main.ts",
     "web": "npm run dev -w @mdl/web",
     "build": "npm run build -w @mdl/web",
-    "typecheck": "tsc --noEmit -p packages/engine && tsc --noEmit -p apps/server && tsc --noEmit -p apps/web",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p packages/engine && tsc --noEmit -p apps/server && tsc --noEmit -p apps/web",
     "test": "vitest run",
     "e2e": "playwright test"
   },

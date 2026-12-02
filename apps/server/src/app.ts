@@ -96,6 +96,11 @@ export async function buildApp(db: DatabaseSync): Promise<App> {
     if (!c) throw new UserError("No card has that name.", 404);
     return brief(c);
   });
+  /** A printed token that looks like one made up by a card's text. */
+  app.get("/api/cards/token-image", async (req) => {
+    const t = z.object({ name: z.string().max(100), power: z.string().max(5), toughness: z.string().max(5), colors: z.string().max(5) }).parse(req.query);
+    return { imageId: cards.tokenImage(t.name, t.power, t.toughness, t.colors) };
+  });
   app.get("/api/cards/:id", async (req) => {
     const { id } = req.params as { id: string };
     const c = cards.get(id);

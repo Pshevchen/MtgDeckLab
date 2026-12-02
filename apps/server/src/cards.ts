@@ -238,6 +238,14 @@ export class CardStore {
     return scored.sort((a, b) => b.score - a.score).slice(0, limit).map((x) => x.name);
   }
 
+  /** Best match first: same stats and colours, then same stats, then just the name. */
+  tokenImage(name: string, power: string, toughness: string, colors: string): string | null {
+    const r = this.db.prepare(`SELECT def FROM cards WHERE kind = 'token' AND norm = ?
+      ORDER BY (coalesce(power, '') = ? AND coalesce(toughness, '') = ?) DESC, colors = ? DESC, released DESC LIMIT 1`)
+      .get(normalizeName(name), power === "" ? "" : Number(power), toughness === "" ? "" : Number(toughness), colorMask(colors)) as Row | undefined;
+    return r ? (JSON.parse(r["def"] as string) as CardDef).imageId : null;
+  }
+
   rulings(oracleId: string): { published: string; comment: string }[] {
     return this.db.prepare("SELECT published, comment FROM rulings WHERE oracle_id = ? ORDER BY published").all(oracleId) as { published: string; comment: string }[];
   }

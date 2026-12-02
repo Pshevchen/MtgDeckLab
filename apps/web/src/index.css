@@ -1,0 +1,299 @@
+@import "tailwindcss";
+@import "@fontsource/alegreya-sans/400.css";
+@import "@fontsource/alegreya-sans/500.css";
+@import "@fontsource/alegreya-sans/700.css";
+@import "@fontsource/alegreya-sans/400-italic.css";
+
+/* ---------------------------------------------------------------- tokens: a playmat in a dim room; the cards supply the colour */
+:root {
+  --room: #15181a;
+  --panel: #1d2124;
+  --raised: #282d31;
+  --hover: #333a3f;
+  --line: #343a3f;
+  --line-strong: #4c555b;
+  --mat: #1b2e2e;
+  --mat-edge: #2b4645;
+  --text: #ece8de;
+  --muted: #a3a8a6;
+  --gold: #e0b65a;
+  --gold-ink: #241c08;
+  --teal: #62b5ac;
+  --good: #7cc07a;
+  --warn: #e7a04c;
+  --bad: #ec7566;
+  --shadow: 0 10px 34px rgb(0 0 0 / 0.5);
+  --card-w: 96px;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Alegreya Sans", ui-sans-serif, system-ui, sans-serif;
+  --color-room: var(--room);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-mat: var(--mat);
+  --color-mat-edge: var(--mat-edge);
+  --color-fg: var(--text);
+  --color-muted: var(--muted);
+  --color-gold: var(--gold);
+  --color-gold-ink: var(--gold-ink);
+  --color-teal: var(--teal);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--room);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.35;
+  font-feature-settings: "lnum", "tnum";
+  overflow: hidden;
+}
+:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+::selection {
+  background: rgb(224 182 90 / 0.35);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+@layer components {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 3px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--line-strong);
+    background: var(--raised);
+    color: var(--text);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .btn-primary {
+    background: var(--gold);
+    border-color: var(--gold);
+    color: var(--gold-ink);
+    font-weight: 700;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: #ecc673;
+  }
+  .btn-quiet {
+    background: transparent;
+    border-color: transparent;
+  }
+  .btn-danger {
+    color: var(--bad);
+  }
+  .btn-icon {
+    padding: 3px;
+    min-width: 32px;
+  }
+  .btn-sm {
+    min-height: 26px;
+    padding: 1px 8px;
+    font-size: 14px;
+  }
+  .input {
+    min-height: 32px;
+    width: 100%;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--line-strong);
+    background: var(--room);
+    color: var(--text);
+  }
+  .input::placeholder {
+    color: var(--muted);
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .label {
+    display: block;
+    margin-bottom: 4px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .tab {
+    padding: 6px 2px;
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .tab:hover {
+    color: var(--text);
+  }
+  .tab[aria-selected="true"] {
+    color: var(--text);
+    border-color: var(--gold);
+  }
+  .menu-item {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 5px 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .menu-item:hover:not(:disabled),
+  .menu-item:focus-visible {
+    background: var(--hover);
+  }
+  .menu-item:disabled {
+    color: var(--muted);
+    cursor: default;
+  }
+  .md p,
+  .md ul,
+  .md ol {
+    margin: 0 0 0.6em;
+  }
+  .md ul {
+    list-style: disc;
+    padding-left: 1.2em;
+  }
+  .md ol {
+    list-style: decimal;
+    padding-left: 1.4em;
+  }
+  .md :last-child {
+    margin-bottom: 0;
+  }
+  .md h1,
+  .md h2,
+  .md h3 {
+    font-weight: 700;
+    margin: 0.6em 0 0.3em;
+  }
+  .md code {
+    background: var(--raised);
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+  .md table {
+    display: block;
+    overflow-x: auto;
+    border-collapse: collapse;
+    margin-bottom: 0.6em;
+  }
+  .md td,
+  .md th {
+    border: 1px solid var(--line);
+    padding: 2px 8px;
+    text-align: left;
+  }
+}
+
+/* ---------------------------------------------------------------- mana symbols */
+.mana {
+  display: inline-grid;
+  place-items: center;
+  width: 1.2em;
+  height: 1.2em;
+  border-radius: 50%;
+  font-size: 0.86em;
+  font-weight: 700;
+  line-height: 1;
+  color: #17150f;
+  background: #cbc6be;
+  vertical-align: -0.2em;
+  margin: 0 0.5px;
+}
+.mana-W { background: #f7f2cf; }
+.mana-U { background: #a6d7f0; }
+.mana-B { background: #b3a8a4; }
+.mana-R { background: #f3a488; }
+.mana-G { background: #9dcfab; }
+.mana-split { font-size: 0.64em; width: 1.75em; height: 1.75em; }
+
+/* ---------------------------------------------------------------- cards */
+.card {
+  position: relative;
+  aspect-ratio: 63 / 88;
+  border-radius: 4.8% / 3.5%;
+  background: #0c0d0e;
+  user-select: none;
+  flex: none;
+}
+.card img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.table-card {
+  width: var(--card-w);
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.45);
+  transition: transform 0.14s ease-out;
+}
+.table-card.is-tapped {
+  transform: rotate(90deg);
+}
+.table-card.is-choice {
+  box-shadow: 0 0 0 3px var(--teal);
+}
+.table-card.is-picked {
+  box-shadow: 0 0 0 4px var(--gold);
+}
+.table-card.is-playable {
+  box-shadow: 0 0 0 2px var(--good);
+}
+.drop-on {
+  outline: 2px dashed var(--gold);
+  outline-offset: -4px;
+}
+.badge {
+  position: absolute;
+  z-index: 2;
+  border-radius: 5px;
+  padding: 0 5px;
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 18px;
+  background: #0d0f10;
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
