@@ -248,6 +248,22 @@ describe("Claude's tools", () => {
     expect(seen).toEqual([]);
   });
 
+  it("automation takes effect in a game in progress once applied", async () => {
+    const deck = meren();
+    const g = app.games.create({ deckId: deck.id, mode: "rules", opponents: 1, seed: 1 });
+    const { run, seen } = setup({ deckId: deck.id, gameId: g.id });
+    const r = await run("propose_card_script", { name: "Meren of Clan Nel Toth", summary: "", reason: "", script: { triggered: [{ text: "End step", event: "end", subject: "any", targets: [], effects: [{ op: "draw", who: "you", n: 1 }] }] } });
+    expect(r.error).toBe(false);
+    const key = `${id("Meren of Clan Nel Toth")}:0`;
+    expect(app.games.get(g.id).state.scripts[key]).toBeUndefined();
+    app.proposals.apply(seen[0]!.id);
+    expect(app.games.get(g.id).state.scripts[key]!.triggered).toHaveLength(1);
+    expect(app.games.create({ deckId: deck.id, mode: "rules", opponents: 1, seed: 1 }).state.scripts[key]).toBeDefined();
+    app.games.removeScript(key);
+    expect(app.games.get(g.id).state.scripts[key]).toBeUndefined();
+    expect((await run("propose_card_script", { name: "Sol Ring", summary: "", reason: "", script: { spell: { targets: [], effects: [{ op: "evil" }] } } })).error).toBe(true);
+  });
+
   it("hide the library order unless allowed", async () => {
     const g = app.games.create({ deckId: meren().id, mode: "tabletop", opponents: 1, seed: 3 });
     const lib = g.state.players[0]!.zones.library;

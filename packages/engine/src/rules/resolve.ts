@@ -161,7 +161,7 @@ function exec(s: GameState, r: Resolution, e: Effect): Step {
       for (const p of whoIds(s, r, e.who)) {
         const n = amount(s, r, e.n);
         changeLife(s, p, e.op === "gainLife" ? n : -n);
-        log(s, `${nameOf(s, p)} ${e.op === "gainLife" ? "gains" : "loses"} ${n} life.`);
+        log(s, `${nameOf(s, p)} ${e.op === "gainLife" ? "gain" : "lose"}${p === YOU ? "" : "s"} ${n} life.`);
       }
       return;
     case "damage": {
@@ -611,7 +611,7 @@ export function stateBasedActions(s: GameState): boolean {
     const reason = p.life <= 0 ? "0 life" : (p.counters["poison"] ?? 0) >= 10 ? "10 poison counters" : commander ? "21 commander damage" : null;
     if (!reason) continue;
     p.lost = true;
-    log(s, `${p.name} loses the game (${reason}).`, "result");
+    if (p.id !== YOU) log(s, `${p.name} loses the game (${reason}).`, "result");
     if (p.id === YOU) {
       endGame(s, `You lose the game (${reason}).`);
       return true;

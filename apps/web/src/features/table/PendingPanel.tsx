@@ -27,7 +27,7 @@ export function Sheet({ title, children, footer, onClose }: { title: ReactNode; 
 
 export function CardGrid({ s, ids, picked, onClick, onMenu }: { s: GameState; ids: string[]; picked?: string[]; onClick: (id: string, e: React.MouseEvent) => void; onMenu?: (id: string, e: React.MouseEvent) => void }) {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-2 p-1">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-2 p-1">
       {ids.map((id) => {
         const c = s.cards[id];
         const n = picked?.indexOf(id) ?? -1;
@@ -75,7 +75,17 @@ function Pick({ s, p }: { s: GameState; p: Extract<Pending, { kind: "cards" | "l
   const [filter, setFilter] = useState("");
   const inLibrary = p.from.some((id) => s.cards[id]?.zone === "library");
   // Sorted by name when searching the library, so the list says nothing about the order.
-  const ids = (inLibrary ? [...p.from].sort((a, b) => nameOf(s, a).localeCompare(nameOf(s, b))) : p.from).filter((id) => nameOf(s, id).toLowerCase().includes(filter.toLowerCase()));
+  const sorted = inLibrary ? [...p.from].sort((a, b) => nameOf(s, a).localeCompare(nameOf(s, b))) : p.from;
+  // More copies of a basic than could be chosen are just clutter.
+  const seen = new Map<string, number>();
+  const ids = sorted.filter((id) => {
+    if (!nameOf(s, id).toLowerCase().includes(filter.toLowerCase())) return false;
+    if (!inLibrary) return true;
+    const key = s.cards[id]!.def;
+    const n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    return n <= p.max;
+  });
   const toggle = (id: string) => setPicked((l) => (l.includes(id) ? l.filter((x) => x !== id) : p.max === 1 ? [id] : l.length < p.max ? [...l, id] : l));
   const ok = picked.length >= p.min && picked.length <= p.max;
   return (

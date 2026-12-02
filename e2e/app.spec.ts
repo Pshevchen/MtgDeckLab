@@ -234,10 +234,11 @@ test("a fuller Rules game: creatures, combat, targets, blockers, card view", asy
   // A search with a choice.
   await card(page, "Your hand", "Cultivate").click();
   await page.getByRole("button", { name: "Resolve Cultivate" }).click();
-  await page.getByRole("button", { name: "Swamp", exact: true }).first().click();
+  const search = page.getByRole("region", { name: /Search your library/ });
+  await search.getByRole("button", { name: "Swamp", exact: true }).click();
   await page.screenshot({ path: `${SHOTS}/search.png` });
   await page.getByRole("button", { name: "Confirm" }).click();
-  await page.getByRole("button", { name: "Forest", exact: true }).first().click();
+  await search.getByRole("button", { name: "Forest", exact: true }).click();
   await page.getByRole("button", { name: "Confirm" }).click();
 
   // Combat: attack, block, damage.

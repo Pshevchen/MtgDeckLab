@@ -1,4 +1,4 @@
-import { chars, defOf, faceOf } from "@mdl/engine";
+import { chars, defOf, faceOf, isType } from "@mdl/engine";
 import type { Card, GameState } from "@mdl/engine";
 import type { ReactNode } from "react";
 import { CardImage, hoverProps } from "../../components/cards.tsx";
@@ -84,7 +84,7 @@ export function Row({ t, ids, label }: { t: TableApi; ids: string[]; label: stri
   for (const id of ids) {
     const c = s.cards[id]!;
     const plain = !Object.values(c.counters).some(Boolean) && !s.battlefield.some((x) => s.cards[x]!.attachedTo === id) && !c.attacking && !c.blocking && !c.note && !c.mods.length && !c.faceDown;
-    const key = `${c.def}:${c.face}:${c.tapped}:${c.sick}:${c.chosenType ?? ""}`;
+    const key = `${c.def}:${c.face}:${c.tapped}:${c.sick && isType(s, c, "creature")}:${c.chosenType ?? ""}`;
     const g = plain ? index.get(key) : undefined;
     if (g && g.length < 12) g.push(c);
     else {

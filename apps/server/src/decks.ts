@@ -194,7 +194,7 @@ export class DeckStore {
       const kind = ["land", "creature", "planeswalker", "battle", "instant", "sorcery", "artifact", "enchantment"].find((k) => t.includes(k)) ?? "other";
       types[kind] = (types[kind] ?? 0) + c.qty;
       auto[automation(info.def).level] += c.qty;
-      if (info.usd === null) unpriced += c.qty;
+      if (info.usd === null) unpriced += /\bBasic\b/.test(f.typeLine) ? 0 : c.qty;
       else usd += info.usd * c.qty;
       if (kind !== "land") {
         spells += c.qty;
@@ -217,9 +217,9 @@ export class DeckStore {
     if (isLand) return ["Lands"];
     if (tags.has("ramp")) out.push("Ramp");
     if (tags.has("card-advantage") || tags.has("draw")) out.push("Card advantage");
-    if (tags.has("boardwipe") || tags.has("sweeper") || tags.has("mass-removal")) out.push("Board wipes");
+    if (tags.has("sweeper")) out.push("Board wipes");
     else if (tags.has("removal") || tags.has("counterspell")) out.push("Interaction");
-    if (tags.has("tutor")) out.push("Tutors");
+    if (tags.has("tutor") && !tags.has("tutor-land")) out.push("Tutors");
     if (tags.has("recursion")) out.push("Recursion");
     return out;
   }

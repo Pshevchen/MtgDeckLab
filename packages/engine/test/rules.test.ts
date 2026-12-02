@@ -20,6 +20,13 @@ describe("mana and casting", () => {
     expect(t.s.cards[t.find("Island")]!.tapped).toBe(false);
   });
 
+  it("spends colourless sources on generic costs first", () => {
+    const t = new Table(board({ hand: ["Cultivate"], battlefield: ["Forest", "Swamp", "Swamp", "Sol Ring"] }));
+    t.cast("Cultivate");
+    expect(t.s.cards[t.find("Sol Ring")]!.tapped).toBe(true);
+    expect(t.s.cards[t.find("Swamp")]!.tapped).toBe(false);
+  });
+
   it("enforces sorcery timing and one land per turn", () => {
     const t = new Table(board({ hand: ["Divination", "Opt", "Island", "Swamp"], battlefield: ["Island", "Island", "Island", "Island"] }));
     t.do({ type: "playLand", id: t.find("Island", "hand") });

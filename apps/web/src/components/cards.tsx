@@ -20,7 +20,7 @@ export function Mana({ symbol }: { symbol: string }) {
 
 /** Text with {W}-style symbols drawn. */
 export function ManaText({ text }: { text: string }) {
-  return <>{text.split(/(\{[^}]+\})/).map((p, i) => (p.startsWith("{") ? <Mana key={i} symbol={p.slice(1, -1)} /> : p))}</>;
+  return <span>{text.split(/(\{[^}]+\})/).map((p, i) => (p.startsWith("{") ? <Mana key={i} symbol={p.slice(1, -1)} /> : p))}</span>;
 }
 
 export const Identity = ({ colors }: { colors: Color[] }) => (

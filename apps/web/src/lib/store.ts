@@ -79,7 +79,7 @@ export const useApp = create<AppState>((set) => ({
   set: (p) => set(p),
 }));
 
-window.addEventListener("hashchange", () => useApp.setState({ route: parseRoute(window.location.hash), preview: null, viewing: null }));
+window.addEventListener("hashchange", () => useApp.setState({ route: parseRoute(window.location.hash), preview: null, viewing: null, toasts: useApp.getState().toasts.filter((t) => !t.action) }));
 
 let toastId = 1;
 export function toast(text: string, o: { tone?: Toast["tone"]; action?: Toast["action"]; ms?: number } = {}) {

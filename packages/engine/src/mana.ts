@@ -112,10 +112,12 @@ export function solvePayment(cost: ManaCost, x: number, pool: Pool, sources: Man
       untake(t);
       return false;
     }
-    // Prefer sources that do not waste mana.
+    // Prefer sources that do not waste mana, then colourless ones, so coloured mana stays available.
+    const wastes = (s: ManaSource) => Number(s.produces.length > n);
+    const coloured = (s: ManaSource) => Number(flexibility.get(s.id)! > 1 || s.produces.some((m) => m !== "C"));
     const candidates = ordered
       .filter((s) => !usedIds.has(s.id))
-      .sort((a, b) => a.penalty - b.penalty || Number(a.produces.length > n) - Number(b.produces.length > n));
+      .sort((a, b) => a.penalty - b.penalty || wastes(a) - wastes(b) || coloured(a) - coloured(b) || b.produces.length - a.produces.length);
     const tried = new Set<string>();
     for (const s of candidates) {
       if (tried.has(s.id)) continue;

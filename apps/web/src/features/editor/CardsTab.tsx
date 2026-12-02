@@ -267,7 +267,7 @@ function Prints({ card, info, onPick, onClose }: { card: DeckCard; info: CardInf
 function Stats({ deck }: { deck: Deck }) {
   const s = deck.stats;
   const top = Math.max(1, ...s.curve);
-  const colors = (["W", "U", "B", "R", "G"] as const).filter((c) => s.pips[c] || s.sources[c]);
+  const colors = (["W", "U", "B", "R", "G"] as const).filter((c) => s.pips[c]);
   const playable = s.automation.auto + s.automation.partial + s.automation.manual;
   return (
     <div className="max-w-md space-y-6">
