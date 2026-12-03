@@ -6,11 +6,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CardBack, CardImage, Mana, ManaText } from "../../components/cards.tsx";
 import { Failure, Loading, Segmented, useMenu } from "../../components/ui.tsx";
 import type { MenuItem } from "../../components/ui.tsx";
+import type { Mentioned } from "./dialogs.tsx";
 import { api } from "../../lib/api.ts";
 import type { GameView } from "../../lib/api.ts";
 import { errorText, go, showError, toast, useApp, useKeys, viewCard } from "../../lib/store.ts";
 import { AddCardDialog, CostDialog, CounterDialog, KeysDialog, NumberDialog, StatsDialog, SwapDialog, TokenDialog } from "./dialogs.tsx";
 import { Arrange, CardGrid, PendingPanel, Sheet } from "./PendingPanel.tsx";
+import type { HandTools } from "./PendingPanel.tsx";
 import { DropZone, Row, TableCard } from "./TableCard.tsx";
 import type { DropTarget, TableApi } from "./TableCard.tsx";
 import { act, redo, undo } from "./useGame.ts";
@@ -29,7 +31,7 @@ export function TablePage({ id }: { id: string }) {
 }
 
 type Dialog =
-  | { kind: "cost"; option: PlayOption; force: boolean } | { kind: "swap" | "counter" | "stats" | "note"; id: string } | { kind: "token" | "add" | "life"; player: string } | { kind: "keys" } | { kind: "draw" | "look" | "die" };
+  | { kind: "cost"; option: PlayOption; force: boolean } | { kind: "swap" | "counter" | "stats" | "note"; id: string } | { kind: "token"; player: string; start?: Mentioned | undefined } | { kind: "add" | "life"; player: string } | { kind: "keys" } | { kind: "draw" | "look" | "die" };
 type ZoneView = { player: string; zone: PlayerZone } | { look: string[] };
 interface MainAction { label: string; run: () => void }
 /** Waiting for a click on the table, for example "attach to what?". */
@@ -203,6 +205,19 @@ function Table({ g }: { g: GameView }) {
 
   const t: TableApi = { s, click, menu: cardMenu, drop, mark };
 
+  // ---------------------------------------------------------------- tools for doing things by hand
+  const onField = (x: string) => s.cards[x]?.zone === "battlefield";
+  const tools: HandTools = {
+    token: (start) => setDialog({ kind: "token", player: YOU, start }),
+    counters: () => setPicking({ text: "Put counters on which card?", ok: onField, done: (id) => setDialog({ kind: "counter", id }) }),
+    stats: () => setPicking({ text: "Change which card?", ok: onField, done: (id) => setDialog({ kind: "stats", id }) }),
+    life: () => setDialog({ kind: "life", player: YOU }),
+    draw: () => setDialog({ kind: "draw" }),
+    search: () => setView({ player: YOU, zone: "library" }),
+  };
+  /** Not while the game is waiting for some other choice. */
+  const handsFree = s.phase !== "mulligan" && (!p || p.kind === "manual");
+
   const look = (n: number) => setView({ look: me.zones.library.slice(0, n) });
   const libraryMenu = (e: React.MouseEvent): void => menu.open(e, [
     { label: "Draw a card", hint: "D", run: () => void act({ type: "draw" }) }, { label: "Draw several…", run: () => setDialog({ kind: "draw" }) }, { label: "Look at the top cards (scry)…", run: () => setDialog({ kind: "look" }) },
@@ -259,6 +274,8 @@ function Table({ g }: { g: GameView }) {
     if (k === "s" && s.phase !== "mulligan") return void act({ type: "shuffle" });
     if (k === "?") return setDialog({ kind: "keys" });
     const c = hovered();
+    if (k === "k" && handsFree) return tools.token();
+    if (c && k === "c" && c.zone === "battlefield" && handsFree) return setDialog({ kind: "counter", id: c.id });
     if (c && k === "v") viewCard(defOf(s, c), c.face);
     if (c && k === "t" && c.zone === "battlefield") void act({ type: "tap", ids: [c.id], tapped: !c.tapped });
   });
@@ -282,6 +299,8 @@ function Table({ g }: { g: GameView }) {
         <h1 className="min-w-0 truncate font-bold">{g.name}</h1>
         <span className="flex-none text-muted">{s.turn ? `Turn ${s.turn}` : "Opening hand"}</span>
         <div className="ml-auto flex flex-none items-center gap-2">
+          <button className="btn" title="Create a token (K)" disabled={!handsFree} onClick={() => tools.token()}>Create token</button>
+          <button className="btn" title="Add or remove counters (C over a card)" disabled={!handsFree || !s.battlefield.length} onClick={tools.counters}>Counters</button>
           <Segmented label="Mode" value={s.mode} onChange={(mode) => void act({ type: "setMode", mode })} options={[{ value: "rules", label: "Rules" }, { value: "tabletop", label: "Tabletop" }]} />
           <button className="btn btn-icon" aria-label="Undo" title="Undo (Ctrl Z)" disabled={!g.canUndo} onClick={() => void undo()}><Undo2 size={17} /></button>
           <button className="btn btn-icon" aria-label="Redo" title="Redo (Ctrl Y)" disabled={!g.canRedo} onClick={() => void redo()}><Redo2 size={17} /></button>
@@ -338,9 +357,9 @@ function Table({ g }: { g: GameView }) {
               footer={<><span className="mr-auto text-muted">Click something outlined on the table{[...legal].some((x) => s.stack.some((i) => i.id === x)) ? " or the stack" : ""}.</span>{targeting.specs[targets.length]?.optional && <button className="btn" onClick={() => choose(null)}>Skip</button>}<button className="btn" onClick={() => void undo()}>Cancel</button></>} />
           )}
           {picking && <Sheet title={picking.text} footer={<><span className="mr-auto text-muted">Click a card on the table.</span><button className="btn" onClick={() => setPicking(null)}>Cancel</button></>} />}
-          {p && !targeting && <PendingPanel s={s} p={p as Pending} />}
+          {p && !targeting && !picking && !(view && p.kind === "manual") && <PendingPanel s={s} p={p as Pending} tools={tools} />}
           {!p && s.phase === "mulligan" && <OpeningHand s={s} t={t} />}
-          {view && !p && ("look" in view ? (
+          {view && !picking && (!p || p.kind === "manual") && ("look" in view ? (
             <Arrange key={view.look.join()} s={s} title={`Top ${view.look.length} of your library`} cards={view.look.filter((x) => s.cards[x]?.zone === "library")} allow={["top", "bottom", "graveyard"]} onClose={() => setView(null)}
               onDone={(a) => { setView(null); void act({ type: "arrange", ...a }, byHand); }} />
           ) : <ZoneSheet s={s} view={view} t={t} onClose={() => setView(null)} />)}
@@ -370,7 +389,7 @@ function Table({ g }: { g: GameView }) {
       {dialog?.kind === "counter" && <CounterDialog s={s} id={dialog.id} onClose={() => setDialog(null)} />}
       {dialog?.kind === "stats" && <StatsDialog s={s} id={dialog.id} onClose={() => setDialog(null)} />}
       {dialog?.kind === "note" && <NoteDialog s={s} id={dialog.id} onClose={() => setDialog(null)} />}
-      {dialog?.kind === "token" && <TokenDialog player={s.players.find((x) => x.id === dialog.player)!} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "token" && <TokenDialog s={s} player={s.players.find((x) => x.id === dialog.player)!} start={dialog.start} onClose={() => setDialog(null)} />}
       {dialog?.kind === "add" && <AddCardDialog player={s.players.find((x) => x.id === dialog.player)!} onClose={() => setDialog(null)} />}
       {dialog?.kind === "life" && <NumberDialog title="Change life" label="Amount, negative to lose" start={-1} action="Apply" onClose={() => setDialog(null)} onSave={(delta) => void act({ type: "life", player: dialog.player, delta })} />}
       {dialog?.kind === "draw" && <NumberDialog title="Draw cards" label="How many" start={2} action="Draw" onClose={() => setDialog(null)} onSave={(n) => n > 0 && void act({ type: "draw", n })} />}

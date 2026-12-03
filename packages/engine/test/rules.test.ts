@@ -286,6 +286,58 @@ describe("triggers and abilities", () => {
   });
 });
 
+describe("tokens", () => {
+  const goblins = (t: Table) => t.s.battlefield.map((id) => t.s.cards[id]!).filter((c) => c.isToken);
+
+  it("Ovika makes hasty Goblins equal to the spell's mana value", () => {
+    const t = new Table(board({ hand: ["Divination", "Grizzly Bears"], battlefield: ["Ovika, Enigma Goliath", "Island", "Island", "Island", "Forest", "Forest"] }));
+    t.cast("Divination").resolve();
+    expect(t.s.pending).toBeNull();
+    expect(goblins(t)).toHaveLength(3);
+    expect(goblins(t).every((c) => chars(t.s, c).keywords.includes("haste") && chars(t.s, c).power === 1)).toBe(true);
+    expect(t.s.cards[t.find("Ovika, Enigma Goliath")]!.mods).toHaveLength(0);
+    t.resolve().cast("Grizzly Bears").resolve();
+    expect(goblins(t)).toHaveLength(3);
+  });
+
+  it("X counts towards the mana value while the spell is on the stack", () => {
+    const t = new Table(board({ hand: ["Blaze"], battlefield: ["Ovika, Enigma Goliath", "Mountain", "Mountain", "Mountain", "Mountain"] }));
+    t.cast("Blaze", { x: 3 }).targets("p1").resolve();
+    expect(goblins(t)).toHaveLength(4);
+  });
+
+  it("makes X/X tokens the right size", () => {
+    const t = new Table(board({ hand: ["Divination"], battlefield: ["Shark Typhoon", "Island", "Island", "Island"] }));
+    t.cast("Divination").resolve();
+    expect(goblins(t)).toHaveLength(1);
+    expect(chars(t.s, goblins(t)[0]!)).toMatchObject({ power: 3, toughness: 3, name: "Shark" });
+  });
+
+  it("'it' after making a token is the token", () => {
+    const t = new Table(board({ hand: ["Divination"], battlefield: ["Deekah, Fractal Theorist", "Island", "Island", "Island"] }));
+    t.cast("Divination").resolve();
+    expect(goblins(t)[0]!.counters["+1/+1"]).toBe(3);
+  });
+
+  it("enters triggers know the X that was paid", () => {
+    const t = new Table(board({ hand: ["The Meathook Massacre"], battlefield: ["Swamp", "Swamp", "Swamp", "Swamp"] }));
+    const bears = t.enemy("Grizzly Bears");
+    t.cast("The Meathook Massacre", { x: 2 }).resolve().resolve();
+    expect(t.s.cards[bears]?.zone).not.toBe("battlefield");
+  });
+
+  it("looks back at counters on something that died", () => {
+    const t = new Table(board({ battlefield: ["Grakmaw, Skyclave Ravager"] }));
+    const id = t.find("Grakmaw, Skyclave Ravager");
+    t.do({ type: "counter", id, kind: "+1/+1", delta: 2 });
+    const n = t.s.cards[id]!.counters["+1/+1"]!;
+    t.do({ type: "move", ids: [id], to: "graveyard" }, true);
+    if (t.s.pending?.kind === "commander") t.yes(false);
+    t.resolve();
+    expect(chars(t.s, goblins(t)[0]!).power).toBe(n);
+  });
+});
+
 describe("turns and combat", () => {
   it("walks through a turn, draws, and untaps", () => {
     const t = new Table(board({ battlefield: ["Forest"] }));

@@ -127,7 +127,7 @@ describe("search", () => {
     expect(names("id<=u t:instant")).not.toContain("Murder");
     expect(names("(opt or ponder) -t:instant")).toEqual(["Ponder"]);
     expect(names("is:commander c=b")).toEqual([]);
-    expect(names("is:commander id=bg")).toEqual(["Meren of Clan Nel Toth"]);
+    expect(names("is:commander id=bg").sort()).toEqual(["Grakmaw, Skyclave Ravager", "Meren of Clan Nel Toth"]);
   });
   it("explains mistakes and is safe with odd input", () => {
     expect(() => names("foo:bar")).toThrow(/isn't supported/);

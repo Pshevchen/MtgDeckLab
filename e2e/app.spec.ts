@@ -275,3 +275,72 @@ test("a fuller Rules game: creatures, combat, targets, blockers, card view", asy
   await page.waitForTimeout(1200);
   await page.screenshot({ path: `${SHOTS}/card.png` });
 });
+
+test("tokens and counters: automatic for Ovika, by hand when a card asks", async ({ page }) => {
+  const text = "Commander\n1 Ovika, Enigma Goliath\n\nDeck\n1 Manaform Hellkite\n2 Divination\n1 Sol Ring\n40 Island\n40 Mountain";
+  const parsed = await (await page.request.post("/api/decks/parse", { data: { text } })).json();
+  const deck = await (await page.request.post("/api/decks", { data: { name: "Ovika tokens", format: "casual", cards: parsed.cards } })).json();
+  const id = (n: string) => Object.values(deck.info as Record<string, { def: { name: string; id: string } }>).find((x) => x.def.name === n)!.def.id;
+  const g = await (await page.request.post("/api/games", {
+    data: { deckId: deck.id, mode: "rules", opponents: 1, seed: 3, scenario: { hand: [id("Divination"), id("Divination")], battlefield: [id("Ovika, Enigma Goliath"), ...Array(8).fill(id("Island"))], startTurn: 6 } },
+  })).json();
+  await page.goto(`/#/play/${g.id}`);
+  const field = "Your battlefield";
+  await expect(card(page, field, "Ovika, Enigma Goliath")).toBeVisible();
+
+  // Ovika's trigger needs no help.
+  await card(page, "Your hand", "Divination").first().click();
+  await page.getByRole("button", { name: "Resolve Ovika, Enigma Goliath" }).click();
+  await expect(card(page, field, "Phyrexian Goblin")).toHaveCount(3);
+  await page.getByRole("button", { name: "Resolve Divination" }).click();
+
+  // Counters on all of them at once, from the button on the table.
+  await page.getByRole("button", { name: "Counters", exact: true }).click();
+  await card(page, field, "Phyrexian Goblin").last().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "All 3 Phyrexian Goblin" }).click();
+  await dialog.getByRole("button", { name: "How many: one more" }).click();
+  await page.screenshot({ path: `${SHOTS}/counters.png` });
+  await dialog.getByRole("button", { name: "Add 2" }).click();
+  await expect(page.getByLabel(field).getByTitle("2 +1/+1")).toHaveCount(3);
+
+  // Manaform Hellkite is done by hand, and its prompt offers the token.
+  await page.getByRole("button", { name: "You: options" }).click();
+  await page.getByRole("menuitem", { name: /Add a card from outside/ }).click();
+  await page.getByRole("combobox", { name: "Card to add" }).fill("Manaform Hellkite");
+  await page.getByRole("option", { name: "Manaform Hellkite" }).first().getByRole("button").click();
+  await page.getByRole("button", { name: "Add Manaform Hellkite" }).click();
+  await card(page, "Your hand", "Divination").first().click();
+  const prompt = page.getByRole("region", { name: "Manaform Hellkite: do this by hand" });
+  for (let i = 0; i < 3 && !(await prompt.isVisible()); i++) {
+    await page.getByRole("button", { name: /^Resolve (Ovika|Manaform)/ }).click();
+    await page.waitForTimeout(300);
+  }
+  await expect(prompt).toBeVisible();
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: `${SHOTS}/by-hand.png` });
+  await prompt.getByRole("button", { name: "Create Dragon Illusion X/X" }).click();
+  await dialog.getByLabel("Power", { exact: true }).fill("3");
+  await dialog.getByLabel("Toughness", { exact: true }).fill("3");
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: `${SHOTS}/token.png` });
+  await dialog.getByRole("button", { name: "Create Dragon Illusion" }).click();
+  await expect(card(page, field, "Dragon Illusion")).toHaveCount(1);
+  await prompt.getByRole("button", { name: "Counters…" }).click();
+  await card(page, field, "Dragon Illusion").click();
+  await dialog.getByRole("button", { name: "Add 1" }).click();
+  await expect(card(page, field, "Dragon Illusion").getByTitle("1 +1/+1")).toBeVisible();
+  await prompt.getByRole("button", { name: "Search library" }).click();
+  await page.getByRole("region", { name: /Your library/ }).getByRole("button", { name: "Close", exact: true }).click();
+  await prompt.getByRole("button", { name: "Done" }).click();
+  await expect(prompt).toBeHidden();
+
+  // And the button works in Tabletop mode.
+  await page.getByRole("radio", { name: "Tabletop" }).click();
+  await page.getByRole("button", { name: "Create token", exact: true }).click();
+  await dialog.getByRole("button", { name: "Treasure", exact: true }).click();
+  await dialog.getByRole("button", { name: "Create Treasure" }).click();
+  await expect(card(page, field, "Treasure")).toHaveCount(1);
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: `${SHOTS}/tokens-table.png` });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAction, automation, compileFace, createGame, makeRng, matches, parseFilter, parseManaCost, parseScript, RuleError, solvePayment, emptyPool } from "../src/index.ts";
+import { applyAction, automation, compileFace, createGame, makeRng, matches, mentionedTokens, parseFilter, parseManaCost, parseScript, RuleError, solvePayment, emptyPool } from "../src/index.ts";
 import type { ActionInput, GameState } from "../src/index.ts";
 import { board, CARDS, checkConsistent, def, ids, Table } from "./helpers.ts";
 
@@ -186,6 +186,18 @@ describe("card text parser", () => {
 
   it("marks what it does not understand instead of guessing", () => {
     for (const n of ["Rhystic Study", "Teferi's Protection", "Propaganda", "Meren of Clan Nel Toth"]) expect(automation(def(n)).manual.length, n).toBeGreaterThan(0);
+  });
+
+  it("leaves an X it can't know to the player", () => {
+    for (const n of ["Rise of the Hobgoblins", "Spell Swindle"]) expect(automation(def(n)).manual.length, n).toBeGreaterThan(0);
+  });
+
+  it("finds the tokens a card mentions", () => {
+    const of = (n: string) => mentionedTokens(def(n).faces[0]!.oracleText).map((m) => [m.n, m.token.name, m.variable, m.token.keywords.join()]);
+    expect(of("Ovika, Enigma Goliath")).toEqual([[1, "Phyrexian Goblin", false, ""]]);
+    expect(of("Manaform Hellkite")).toEqual([[1, "Dragon Illusion", true, "flying,haste"]]);
+    expect(of("Mardu Monument")).toEqual([[3, "Warrior", false, ""]]);
+    expect(of("Lightning Bolt")).toEqual([]);
   });
 
   it("reads 'one or more' modes correctly", () => {

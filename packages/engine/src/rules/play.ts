@@ -382,7 +382,7 @@ export function cast(s: GameState, o: CastInput, force: boolean) {
   if (from === "command") c.casts++;
   s.stack.push(spellItem(s, c, { x: o.x, kicked: o.kicked, ...(flashback ? { exileOnResolve: true } : {}) }));
   s.spellsCast++;
-  fire(s, "cast", { card: c });
+  fire(s, "cast", { card: c, x: o.x });
 }
 
 export interface ActivateInput {

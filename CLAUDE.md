@@ -29,6 +29,8 @@ The server runs `.ts` directly with Node's type stripping: imports need `.ts` ex
 
 ## Rules to keep
 
+- "X" in a parsed effect is only filled in for spells, activated abilities, and a card's own cast/enters triggers. Anything else must say what X is or be `manual`.
+- After a `token` effect, "it"/"they" means the new tokens (`chosen`), not the source.
 - **The parser never guesses.** A sentence is fully understood or the ability becomes `manual`. After changing it, read a sample of real cards' output, not just the coverage number.
 - **Claude's tools never write to decks, games, scenarios or scripts.** They create proposals; only `ProposalStore.apply`, from the user's click, changes things, and it rejects stale revisions. A server test enforces this.
 - Decks and games carry a `rev`; writes send the revision they were based on.

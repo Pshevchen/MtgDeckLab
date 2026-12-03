@@ -1,10 +1,12 @@
-import { defOf, legalTargets, nameOf, typesOf } from "@mdl/engine";
+import { defOf, legalTargets, mentionedTokens, nameOf, typesOf } from "@mdl/engine";
 import type { Answer, GameState, Pending } from "@mdl/engine";
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { CardImage, CardPicker, hoverProps, ManaText, Rules } from "../../components/cards.tsx";
 import { askClaude, viewCard } from "../../lib/store.ts";
+import { tokenLabel } from "./dialogs.tsx";
+import type { Mentioned } from "./dialogs.tsx";
 import { act } from "./useGame.ts";
 
 const send = (answer: Answer) => void act({ type: "answer", answer }, { noForce: true });
@@ -47,7 +49,10 @@ export function CardGrid({ s, ids, picked, onClick, onMenu }: { s: GameState; id
   );
 }
 
-export function PendingPanel({ s, p }: { s: GameState; p: Pending }) {
+/** Things the player can do by hand while a card waits. */
+export interface HandTools { token: (start?: Mentioned) => void; counters: () => void; stats: () => void; life: () => void; draw: () => void; search: () => void }
+
+export function PendingPanel({ s, p, tools }: { s: GameState; p: Pending; tools: HandTools }) {
   switch (p.kind) {
     case "cards": case "legend": case "handSize": return <Pick key={p.title + p.from.length} s={s} p={p} />;
     case "arrange": return <Arrange key={p.cards.join()} s={s} title={p.title} cards={p.cards} allow={p.allow} onDone={send} />;
@@ -63,7 +68,16 @@ export function PendingPanel({ s, p }: { s: GameState; p: Pending }) {
         footer={<><button className="btn" onClick={() => askClaude(`Help me resolve ${p.title}. Suggest the moves for the current board.`)}>Ask Claude to do it</button><button className="btn btn-primary" onClick={() => send({})}>Done</button></>}
       >
         <Rules text={p.text.replaceAll("~", p.title)} />
-        <p className="mt-2 text-muted">You can drag, tap and right-click cards freely until you press Done.</p>
+        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Do it by hand">
+          {mentionedTokens(p.text).map((m) => <button key={tokenLabel(m)} className="btn border-gold" onClick={() => tools.token(m)}>Create {tokenLabel(m)}…</button>)}
+          <button className="btn" onClick={() => tools.token()}>{mentionedTokens(p.text).length ? "Other token…" : "Create a token…"}</button>
+          <button className="btn" onClick={tools.counters}>Counters…</button>
+          <button className="btn" onClick={tools.stats}>Power or keywords…</button>
+          <button className="btn" onClick={tools.life}>Life…</button>
+          <button className="btn" onClick={tools.draw}>Draw…</button>
+          <button className="btn" onClick={tools.search}>Search library</button>
+        </div>
+        <p className="mt-2 text-muted">You can also drag, tap and right-click cards. Press Done when the card's text has happened.</p>
       </Sheet>
     );
     case "targets": return <GraveyardTargets s={s} p={p} />;

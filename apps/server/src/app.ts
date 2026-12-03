@@ -204,7 +204,7 @@ export async function buildApp(db: DatabaseSync): Promise<App> {
     return { ok: true };
   });
   app.post("/api/games/:id/act", async (req) => {
-    const b = z.object({ rev: z.number().int(), actions: z.array(actionSchema).min(1).max(100), force: z.boolean().default(false) }).parse(req.body);
+    const b = z.object({ rev: z.number().int(), actions: z.array(actionSchema).min(1).max(250), force: z.boolean().default(false) }).parse(req.body);
     return games.act((req.params as { id: string }).id, b.rev, b.actions as ActionInput[], b.force);
   });
   app.post("/api/games/:id/undo", async (req) => {

@@ -22,6 +22,7 @@ The first time, the app offers to download the card data from Scryfall (about 37
 | Combos | Finds known combos in a deck, and ones it is a card short of, then stages one as a scenario. |
 | Rules mode | The game runs turns, priority, the stack, mana, targets, combat, state-based actions and commander rules. Illegal plays are stopped with a reason and a "Do it anyway" button. |
 | Tabletop mode | Nothing is enforced. Drag, tap, draw and make tokens as at a table alone. You can switch modes during a game. |
+| Tokens and counters | "Create token" (K) and "Counters" (C over a card) are above the table in both modes. Tokens your cards make are listed first, and counters can go on every matching token at once. |
 | Mid-game swaps | Right-click a card and choose "Swap for another card", for this game only or in the saved deck too. |
 | Claude | Answers questions about the open deck or game, and suggests swaps, moves, scenarios and whole decks. Nothing changes until you press Apply. |
 
@@ -30,7 +31,7 @@ Undo works everywhere in a game (Ctrl+Z), and games are saved as you play.
 ## How far the rules go
 
 The structure of the game is enforced in code. Card text is different: about half of the 1,000 most played Commander cards are fully automatic,
-another quarter partly, and the rest are marked **manual**. A manual card waits when it resolves so you can apply its text by hand, or ask
+another quarter partly, and the rest are marked **manual**. A manual card waits when it resolves, with buttons for its tokens, counters, life and draws, so you can apply its text by hand, or ask
 Claude to propose the moves. Claude can also propose automation for a card, which is saved for later games once you apply it.
 
 Known limits:

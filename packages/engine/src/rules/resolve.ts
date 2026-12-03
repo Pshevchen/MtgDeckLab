@@ -64,7 +64,10 @@ function amount(s: GameState, r: Resolution, a: Amount): number {
   }
   const c = s.cards[refIds(s, r, a.of)[0] ?? ""];
   if (!c) return 0;
-  if ("counters" in a) return c.counters[a.counters] ?? 0;
+  if ("counters" in a) return (c.zone !== "battlefield" && c.last?.counters ? c.last.counters : c.counters)[a.counters] ?? 0;
+  // On the stack, X counts towards a spell's mana value.
+  const spell = a.stat === "cmc" && c.zone === "stack" ? s.stack.find((i) => i.kind === "spell" && i.cardId === c.id) : undefined;
+  if (spell) return chars(s, c).cmc + spell.x * (faceOf(s, c).manaCost.split("{X}").length - 1);
   if (c.zone !== "battlefield" && c.last) return Math.max(0, c.last[a.stat]);
   return Math.max(0, chars(s, c)[a.stat] ?? 0);
 }
@@ -319,7 +322,11 @@ function exec(s: GameState, r: Resolution, e: Effect): Step {
     }
     case "token": {
       const n = amount(s, r, e.n);
-      if (n > 0) for (const p of e.who ? whoIds(s, r, e.who) : [r.item.controller]) createTokens(s, tokenDef(e.token), n, p, e.tapped ?? false);
+      const size = e.size === undefined ? null : amount(s, r, e.size);
+      const def = tokenDef(size === null ? e.token : { ...e.token, power: size, toughness: size });
+      const made: string[] = [];
+      if (n > 0) for (const p of e.who ? whoIds(s, r, e.who) : [r.item.controller]) made.push(...createTokens(s, def, n, p, e.tapped ?? false));
+      r.chosen = made;
       return;
     }
     case "counter": {

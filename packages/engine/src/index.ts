@@ -5,7 +5,7 @@ export type { ApplyOptions } from "./apply.ts";
 export * from "./scenario.ts";
 export * from "./mana.ts";
 export { makeRng } from "./rng.ts";
-export { automation, compileFace, emptyScript, manualParts, parseEffects, PREDEFINED_TOKENS } from "./cards/parser.ts";
+export { automation, compileFace, emptyScript, manualParts, mentionedTokens, parseEffects, PREDEFINED_TOKENS } from "./cards/parser.ts";
 export { matches, parseFilter, parseTypeLine } from "./cards/filter.ts";
 export { faceScriptSchema, parseScript } from "./cards/schema.ts";
 export {

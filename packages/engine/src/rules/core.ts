@@ -38,6 +38,8 @@ export interface EventInfo {
   /** What the card looked like when the event happened. */
   look?: Characteristics;
   chapter?: number;
+  /** The X paid for the card, for its own "when this enters" and "when you cast this". */
+  x?: number;
   /** Cards that left at the same moment and still see the event. */
   batch?: string[];
 }
@@ -77,7 +79,7 @@ export function fire(s: GameState, event: TriggerEvent, info: EventInfo = {}) {
       s.triggers.push({
         id: newId(s, "s"), kind: "triggered", cardId: src.id, def: src.def, face: src.face, name: faceOf(s, src).name, text: t.text,
         controller: src.controller, targetSpecs: t.targets, targets: [], effects: t.effects, ...(t.modes ? { modes: t.modes } : {}),
-        x: 0, kicked: false, eventCard: info.card?.id ?? null, unannounced: true,
+        x: src.id === info.card?.id ? (info.x ?? 0) : 0, kicked: false, eventCard: info.card?.id ?? null, unannounced: true,
       });
     });
   }
@@ -104,7 +106,7 @@ export function moveCard(s: GameState, id: string, to: Zone, o: MoveOptions = {}
   const leaving = from === "battlefield" && to !== "battlefield";
   if (leaving) {
     const look = chars(s, c);
-    c.last = { power: look.power ?? 0, toughness: look.toughness ?? 0, cmc: look.cmc };
+    c.last = { power: look.power ?? 0, toughness: look.toughness ?? 0, cmc: look.cmc, counters: { ...c.counters } };
     const info: EventInfo = { card: c, look, ...(o.batch ? { batch: o.batch } : {}) };
     if (to === "graveyard") fire(s, "dies", info);
     fire(s, "leaves", info);
@@ -181,7 +183,7 @@ function enterBattlefield(s: GameState, c: Card, o: MoveOptions) {
     if (n) c.counters[k.kind] = (c.counters[k.kind] ?? 0) + n;
   }
   if (script.chooseType && c.controller === YOU) c.askType = true;
-  fire(s, "enters", { card: c });
+  fire(s, "enters", { card: c, x: o.x ?? 0 });
   if (info.subtypes.includes("saga")) addLore(s, c);
 }
 

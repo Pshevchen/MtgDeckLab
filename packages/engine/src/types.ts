@@ -127,7 +127,8 @@ export type Effect =
       tapped?: boolean;
     }
   | { op: "addMana"; options: ManaType[][]; n?: Amount; identity?: boolean }
-  | { op: "token"; n: Amount; token: TokenSpec; tapped?: boolean; who?: Who }
+  /** The new tokens become "chosen". `size` sets power and toughness for X/X tokens. */
+  | { op: "token"; n: Amount; token: TokenSpec; size?: Amount; tapped?: boolean; who?: Who }
   | { op: "counter"; what: Ref; kind: string; n: Amount }
   | { op: "pump"; what: Ref; power: Amount; toughness: Amount; keywords: string[]; negative?: boolean }
   | { op: "counterSpell"; target: number }
@@ -336,7 +337,7 @@ export interface Card {
   chosenType?: string;
   askType?: boolean;
   /** Stats when it last left the battlefield, for effects that look back. */
-  last?: { power: number; toughness: number; cmc: number };
+  last?: { power: number; toughness: number; cmc: number; counters?: Record<string, number> };
   /** A commander that just changed zones and may go to the command zone. */
   askCommand?: boolean;
 }

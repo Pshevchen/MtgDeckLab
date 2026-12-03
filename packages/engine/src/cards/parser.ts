@@ -39,6 +39,8 @@ interface Ctx {
   it: Ref | null;
   who: Who | null;
   isSpell: boolean;
+  /** Tokens were just created, so "it" and "they" now mean those. */
+  made?: boolean;
 }
 
 function num(word: string): Amount | null {
@@ -58,11 +60,14 @@ function parseAmount(text: string, ctx: Ctx): Amount | null {
     const among = parseFilter(m[2]!);
     return among ? { greatest: m[1]!.toLowerCase() === "mana value" ? "cmc" : (m[1]!.toLowerCase() as "power" | "toughness"), among } : null;
   }
+  if ((m = t.match(/^the mana value of that spell$/i))) return ctx.it ? { stat: "cmc", of: ctx.it } : null;
   if ((m = t.match(/^(~|its|that creature|that card|that permanent|that spell|the sacrificed creature)(?:'s)? (power|toughness|mana value)$/i))) {
-    if (/sacrificed/i.test(m[1]!)) return null;
+    if (/sacrificed/i.test(m[1]!) || (ctx.made && /^its$/i.test(m[1]!))) return null;
     const of: Ref | null = m[1] === "~" ? "self" : ctx.it;
     if (!of) return null;
     const stat = m[2]!.toLowerCase();
+    // A targeted spell may already have been countered by the time this is asked.
+    if (typeof of === "object" && "target" in of && ctx.targets[of.target]?.kind === "spell") return null;
     return { stat: stat === "mana value" ? "cmc" : (stat as "power" | "toughness"), of };
   }
   if ((m = t.match(/^your devotion to (white|blue|black|red|green)$/i))) return { devotion: COLOR_NAMES[m[1]!.toLowerCase()]! };
@@ -87,6 +92,7 @@ function countOf(phrase: string): Amount | null {
 function parseObject(text: string, ctx: Ctx): Ref[] | null {
   const t = text.trim();
   if (t === "~") return ["self"];
+  if (ctx.made && /^(it|them|they|those creatures|(?:the|that|those) tokens?)$/i.test(t)) return ["chosen"];
   if (/^(it|that creature|that permanent|that card|that artifact|that land|them|those creatures|the token|that token)$/i.test(t)) return ctx.it ? [ctx.it] : null;
   if (/^(enchanted|equipped) (creature|permanent|land|artifact)$/i.test(t)) return ["attached"];
   let m = t.match(/^(?:all|each) (.+)$/i);
@@ -189,24 +195,58 @@ function parseManaOptions(text: string): { options: ManaType[][]; identity?: boo
   return null;
 }
 
-function parseToken(text: string): TokenSpec | null {
+/** `size` is "X" for an X/X token; the token itself then has no power or toughness yet. */
+interface TokenText {
+  token: TokenSpec;
+  size?: Amount;
+}
+
+function parseToken(text: string): TokenText | null {
   const pre = text.match(/^(treasure|food|clue|blood|gold) tokens?$/i);
-  if (pre) return TOKENS[pre[1]!.toLowerCase()]!;
-  const m = text.match(/^(?:(legendary) )?(\d+)\/(\d+) ((?:(?:white|blue|black|red|green|colorless)(?:,? and |, | ))+)((?:[A-Z][\w'-]+ )+)((?:artifact |enchantment )*)creature tokens?(?: with ([a-z, ]+))?$/);
+  if (pre) return { token: TOKENS[pre[1]!.toLowerCase()]! };
+  const m = text.match(/^(?:(legendary) )?(\d+|X(?=\/X))\/(\d+|X) ((?:(?:white|blue|black|red|green|colorless)(?:,? and |, | ))+)((?:[A-Z][\w'-]+ )+)((?:artifact |enchantment )*)creature tokens?(?: with ([a-z, ]+))?$/);
   if (!m) return null;
   const keywords = m[7] ? parseKeywordList(m[7]) : [];
   if (!keywords) return null;
   const colors = [...m[4]!.matchAll(/white|blue|black|red|green/g)].map((c) => COLOR_NAMES[c[0]]!);
   const subtypes = m[5]!.trim();
   const extra = m[6]!.trim().split(" ").filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1));
+  const variable = m[2] === "X";
+  if (!variable && m[3] === "X") return null;
   return {
-    name: subtypes,
-    power: Number(m[2]),
-    toughness: Number(m[3]),
-    colors,
-    types: ["Token", ...(m[1] ? ["Legendary"] : []), ...extra, "Creature"].join(" ") + " — " + subtypes,
-    keywords,
+    token: {
+      name: subtypes,
+      ...(variable ? {} : { power: Number(m[2]), toughness: Number(m[3]) }),
+      colors,
+      types: ["Token", ...(m[1] ? ["Legendary"] : []), ...extra, "Creature"].join(" ") + " — " + subtypes,
+      keywords,
+    },
+    ...(variable ? { size: "X" as const } : {}),
   };
+}
+
+/** Tokens a card's text talks about, to offer when someone resolves it by hand. `n` is 1 when the text has no fixed number. */
+export function mentionedTokens(text: string): { token: TokenSpec; variable: boolean; n: number }[] {
+  const out = new Map<string, { token: TokenSpec; variable: boolean; n: number }>();
+  const add = (t: TokenText, count: string | undefined) => {
+    const n = count ? num(count) : 1;
+    const key = JSON.stringify(t);
+    if (!out.has(key)) out.set(key, { token: t.token, variable: !!t.size, n: typeof n === "number" ? n : 1 });
+  };
+  const creature = /(?:\b(\w+) (?:tapped )?)?((?:legendary )?(?:\d+|X)\/(?:\d+|X) (?:(?:white|blue|black|red|green|colorless|and),? )+(?:[A-Z][\w'-]+ )+(?:artifact |enchantment )*creature tokens?)(?: with ([a-z, ]+))?/g;
+  for (const m of text.matchAll(creature)) {
+    // The keyword list may run on into the rest of the sentence, so shorten it until it makes sense.
+    let words = m[3] ?? "";
+    let t: TokenText | null = null;
+    while (words && !(t = parseToken(`${m[2]} with ${words}`))) words = words.replace(/(?:^|,? )[^ ]*$/, "");
+    t ??= parseToken(m[2]!);
+    if (t) add(t, m[1]);
+  }
+  for (const m of text.matchAll(/(?:\b(\w+) (?:tapped )?)?\b((?:Treasure|Food|Clue|Blood|Gold) tokens?)\b/g)) {
+    const t = parseToken(m[2]!);
+    if (t) add(t, m[1]);
+  }
+  return [...out.values()];
 }
 
 const PUT_IT = "put (?:it|that card|them|those cards|the card|the rest)";
@@ -325,7 +365,7 @@ function parseClause(input: string, ctx: Ctx): Effect[] | null {
   const { who, rest } = sub;
   if ((m = rest.match(new RegExp(`^create ${N} (tapped )?(.+?)$`, "i"))) && who !== "you") {
     const token = parseToken(m[3]!);
-    return token ? [{ op: "token", n: num(m[1]!)!, token, who, ...(m[2] ? { tapped: true } : {}) }] : null;
+    return token ? [{ op: "token", n: num(m[1]!)!, ...token, who, ...(m[2] ? { tapped: true } : {}) }] : null;
   }
   if ((m = rest.match(new RegExp(`^draw (?:${N} )?cards?(?: equal to (.+)| for each (.+))?$`, "i")))) {
     const n = m[2] ? parseAmount(m[2], ctx) : m[3] ? countOf(m[3]) : m[1] ? num(m[1]) : null;
@@ -388,12 +428,12 @@ function parseClause(input: string, ctx: Ctx): Effect[] | null {
     if (m[4]) n = countOf(m[4]);
     if (m[5]) n = parseAmount(m[5], ctx);
     if (!token || n === null) return null;
-    return [{ op: "token", n, token, ...(m[2] ? { tapped: true } : {}) }];
+    return [{ op: "token", n, ...token, ...(m[2] ? { tapped: true } : {}) }];
   }
   if ((m = rest.match(/^create a number of (tapped )?(.+?) equal to (.+)$/i))) {
     const token = parseToken(m[2]!);
     const n = parseAmount(m[3]!, ctx);
-    return token && n !== null ? [{ op: "token", n, token, ...(m[1] ? { tapped: true } : {}) }] : null;
+    return token && n !== null ? [{ op: "token", n, ...token, ...(m[1] ? { tapped: true } : {}) }] : null;
   }
   return null;
 }
@@ -437,11 +477,12 @@ function pump(subject: string, p: string, t: string, kw: string | undefined, ctx
 function parseSentence(sentence: string, ctx: Ctx): Effect[] | null {
   const s = sentence.trim().replace(/\.$/, "").replace(/^then /i, "");
   if (!s) return [];
-  const save = { targets: ctx.targets.length, it: ctx.it, who: ctx.who };
+  const save = { targets: ctx.targets.length, it: ctx.it, who: ctx.who, made: ctx.made ?? false };
   const restore = () => {
     ctx.targets.length = save.targets;
     ctx.it = save.it;
     ctx.who = save.who;
+    ctx.made = save.made;
   };
 
   // "..., where X is <amount>": parse with X, then fill it in.
@@ -497,6 +538,7 @@ function parseSentence(sentence: string, ctx: Ctx): Effect[] | null {
   for (const sep of [/, then /gi, /, and /gi, / and /gi, /, /gi]) {
     for (const hit of s.matchAll(sep)) {
       const left = parseSentence(s.slice(0, hit.index), ctx);
+      if (left?.some((x) => x.op === "token")) ctx.made = true;
       const right = left && parseSentence(s.slice(hit.index + hit[0].length), ctx);
       if (left && right) return [...left, ...right];
       restore();
@@ -565,7 +607,11 @@ export function parseEffects(text: string, it: Ref | null = null, isSpell = fals
   for (const sentence of clean.split(/\.\s+/)) {
     const e = parseSentence(sentence, ctx);
     if (!e) return manual;
-    if (e.some((x) => x.op === "search")) ctx.it = "chosen";
+    if (e.some((x) => x.op === "search")) {
+      ctx.it = "chosen";
+      ctx.made = false;
+    }
+    if (e.some((x) => x.op === "token")) ctx.made = true;
     out.push(...e);
   }
   return out.length ? { targets: ctx.targets, effects: out } : manual;
@@ -705,7 +751,11 @@ function parseTriggered(line: string): TriggeredAbility[] | null {
     const body = text.slice(hit.index + 2);
     return conds.map((c) => {
       const it: Ref | null = c.subject === "self" ? "self" : c.subject === "any" ? "self" : "event";
-      const parsed = parseBody(body, it);
+      let parsed = parseBody(body, it);
+      // Only a card's own cast and enter triggers know an X (the one paid for it). Paying {X} later isn't supported.
+      const json = JSON.stringify(parsed);
+      const ownX = c.subject === "self" && (c.event === "enters" || c.event === "cast");
+      if ((json.includes(':"X"') && !ownX) || /"mana":"[^"]*\{X\}/.test(json)) parsed = { targets: [], effects: [{ op: "manual", text: body }] };
       return { text: line, ...c, ...(oncePerTurn ? { oncePerTurn } : {}), ...parsed };
     });
   }

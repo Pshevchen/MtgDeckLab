@@ -63,7 +63,7 @@ export const effectSchema: z.ZodType<Effect> = z.lazy(() =>
     op("sacrificeChoice", { filter: filterSchema, n: amount }),
     op("search", { filter: filterSchema, n: amount, to: z.enum(["hand", "battlefield", "top", "graveyard", "exile"]), tapped: z.boolean().optional() }),
     op("addMana", { options: z.array(z.array(mana).max(20)).min(1).max(20), n: amount.optional(), identity: z.boolean().optional() }),
-    op("token", { n: amount, token, tapped: z.boolean().optional(), who: who.optional() }),
+    op("token", { n: amount, token, size: amount.optional(), tapped: z.boolean().optional(), who: who.optional() }),
     op("counter", { what: ref, kind: word, n: amount }),
     op("pump", { what: ref, power: amount, toughness: amount, keywords: words, negative: z.boolean().optional() }),
     op("counterSpell", { target: z.number().int().min(0) }), op("attach", { target: z.number().int().min(0) }),
