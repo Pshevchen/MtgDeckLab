@@ -31,6 +31,8 @@ The server runs `.ts` directly with Node's type stripping: imports need `.ts` ex
 
 - "X" in a parsed effect is only filled in for spells, activated abilities, and a card's own cast/enters triggers. Anything else must say what X is or be `manual`.
 - After a `token` effect, "it"/"they" means the new tokens (`chosen`), not the source.
+- `settle` resolves triggered abilities on its own unless `state.autoResolve === false`. Engine tests that need to answer a trigger turn it off first.
+- Anything that adds +1/+1 counters to a permanent must call `countersPut`, so "whenever +1/+1 counters are put on" triggers fire.
 - **The parser never guesses.** A sentence is fully understood or the ability becomes `manual`. After changing it, read a sample of real cards' output, not just the coverage number.
 - **Claude's tools never write to decks, games, scenarios or scripts.** They create proposals; only `ProposalStore.apply`, from the user's click, changes things, and it rejects stale revisions. A server test enforces this.
 - Decks and games carry a `rev`; writes send the revision they were based on.

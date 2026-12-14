@@ -170,6 +170,7 @@ export interface Characteristics {
   tapped: boolean;
   attacking: boolean;
   controller: string;
+  isCommander?: boolean;
 }
 
 /** `you` is the controller of the ability doing the looking. */
@@ -195,6 +196,7 @@ export function matches(f: Filter, c: Characteristics, you: string): boolean {
   if (f.toughnessMax !== undefined && (c.toughness ?? 0) > f.toughnessMax) return false;
   if (f.keyword && !c.keywords.includes(f.keyword)) return false;
   if (f.notKeyword && c.keywords.includes(f.notKeyword)) return false;
+  if (f.commander && !c.isCommander) return false;
   if (f.chosenType) return false; // must be bound to a source first, see bindFilter
   if (f.name && c.name.toLowerCase() !== f.name.toLowerCase()) return false;
   if (f.anyOf?.length && !f.anyOf.some((g) => matches(g, c, you))) return false;

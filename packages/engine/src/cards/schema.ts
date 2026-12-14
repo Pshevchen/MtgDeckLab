@@ -16,7 +16,7 @@ export const filterSchema: z.ZodType<Filter> = z.lazy(() =>
     colors: z.array(color).optional(), notColors: z.array(color).optional(), colorless: z.boolean().optional(),
     controller: z.enum(["you", "opponent"]).optional(), other: z.boolean().optional(), token: z.boolean().optional(), tapped: z.boolean().optional(),
     attacking: z.boolean().optional(), cmcMax: z.number().optional(), cmcMin: z.number().optional(), powerMax: z.number().optional(), powerMin: z.number().optional(),
-    toughnessMax: z.number().optional(), keyword: word.optional(), notKeyword: word.optional(), name: z.string().max(200).optional(), chosenType: z.boolean().optional(), anyOf: z.array(filterSchema).max(6).optional(),
+    toughnessMax: z.number().optional(), keyword: word.optional(), notKeyword: word.optional(), name: z.string().max(200).optional(), chosenType: z.boolean().optional(), commander: z.boolean().optional(), anyOf: z.array(filterSchema).max(6).optional(),
   }),
 ) as z.ZodType<Filter>;
 
@@ -41,6 +41,7 @@ const token = z.strictObject({
 const condition = z.union([
   z.strictObject({ devotionAtLeastLibrary: color }), z.strictObject({ librarySizeMax: z.number() }), z.strictObject({ handSizeMax: z.number() }),
   z.strictObject({ count: filterSchema, zone: z.enum(["battlefield", "graveyard"]), min: z.number() }), z.strictObject({ lifeMin: z.number() }), z.strictObject({ kicked: z.literal(true) }),
+  z.strictObject({ opponentMore: filterSchema }), z.strictObject({ eventHadCounters: z.literal(true) }),
 ]);
 
 const pick = z.strictObject({ filter: filterSchema, n: z.number().int().min(1) }).optional();
@@ -106,6 +107,7 @@ export const faceScriptSchema = z.strictObject({
     z.strictObject({ kind: z.literal("costReduction"), filter: filterSchema, n: z.number(), text }),
     z.strictObject({ kind: z.literal("selfReduction"), per: filterSchema, zone: z.enum(["battlefield", "graveyard"]), n: z.number(), text }),
     z.strictObject({ kind: z.literal("extraLand"), n: z.number(), text }), z.strictObject({ kind: z.literal("noMaxHand"), text }), z.strictObject({ kind: z.literal("noUntap"), text }), z.strictObject({ kind: z.literal("doubleTokens"), text }),
+    z.strictObject({ kind: z.literal("othersEnterWith"), affects: filterSchema, counter: word, n: amount, text }),
   ])).max(12).default([]),
   entersTapped: z.union([
     z.literal("always"), z.strictObject({ unlessCount: filterSchema, min: z.number().optional(), max: z.number().optional() }),

@@ -20,7 +20,7 @@ The first time, the app offers to download the card data from Scryfall (about 37
 | Variants | Decks with the same commander are grouped. Duplicate one as a variant, compare any two, and restore any earlier version from History. |
 | Scenarios | Guarantee an opening hand, the order of the next draws, "this card by turn 4", or a whole board. Everything else stays random. |
 | Combos | Finds known combos in a deck, and ones it is a card short of, then stages one as a scenario. |
-| Rules mode | The game runs turns, priority, the stack, mana, targets, combat, state-based actions and commander rules. Illegal plays are stopped with a reason and a "Do it anyway" button. |
+| Rules mode | The game runs turns, priority, the stack, mana, targets, combat, state-based actions and commander rules. Illegal plays are stopped with a reason and a "Do it anyway" button. Triggered abilities resolve by themselves; untick "Resolve triggers automatically" above the stack to respond to your own triggers, as in the Thassa's Oracle combo. |
 | Tabletop mode | Nothing is enforced. Drag, tap, draw and make tokens as at a table alone. You can switch modes during a game. |
 | Tokens and counters | "Create token" (K) and "Counters" (C over a card) are above the table in both modes. Tokens your cards make are listed first, and counters can go on every matching token at once. |
 | Mid-game swaps | Right-click a card and choose "Swap for another card", for this game only or in the saved deck too. |
@@ -40,6 +40,7 @@ Known limits:
 - Opponents are dummies. They have life and any permanents you give them, but no hand, library or turns. You choose their blocks.
 - Creatures with `*` power or toughness start at 0 and don't die from it. Set their size with right-click → "Change power, toughness or keywords".
 - Storm copies keep the original targets, and simultaneous triggers go on the stack in board order.
+- Only permanents on the battlefield see events, so abilities that work from the graveyard (Bloodghast, Vivi's Persistence) are manual and don't prompt you.
 - Alternative costs such as overload, convoke and delve are done by hand.
 
 ## Claude

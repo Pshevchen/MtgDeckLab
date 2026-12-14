@@ -73,6 +73,7 @@ function baseChars(s: GameState, c: Card): Characteristics {
     tapped: c.tapped,
     attacking: c.attacking !== null,
     controller: c.controller,
+    isCommander: c.isCommander,
   };
 }
 

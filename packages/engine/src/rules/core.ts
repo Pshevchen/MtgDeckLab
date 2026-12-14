@@ -80,6 +80,7 @@ export function fire(s: GameState, event: TriggerEvent, info: EventInfo = {}) {
         id: newId(s, "s"), kind: "triggered", cardId: src.id, def: src.def, face: src.face, name: faceOf(s, src).name, text: t.text,
         controller: src.controller, targetSpecs: t.targets, targets: [], effects: t.effects, ...(t.modes ? { modes: t.modes } : {}),
         x: src.id === info.card?.id ? (info.x ?? 0) : 0, kicked: false, eventCard: info.card?.id ?? null, unannounced: true,
+        ...(info.card && Object.values(info.card.counters).some((n) => n > 0) ? { eventHadCounters: true } : {}),
       });
     });
   }
@@ -182,6 +183,20 @@ function enterBattlefield(s: GameState, c: Card, o: MoveOptions) {
     const n = k.n === "X" ? (o.x ?? 0) : typeof k.n === "number" ? k.n : 0;
     if (n) c.counters[k.kind] = (c.counters[k.kind] ?? 0) + n;
   }
+  // "Each other Angel you control enters with an additional +1/+1 counter on it ..."
+  const look = chars(s, c);
+  for (const id of s.battlefield) {
+    const src = s.cards[id]!;
+    if (id === c.id || src.controller !== c.controller) continue;
+    for (const st of scriptOf(s, src).statics) {
+      if (st.kind !== "othersEnterWith" || !matches(bindFilter(st.affects, src.chosenType), look, src.controller)) continue;
+      const n = st.n === "X" ? 0 : typeof st.n === "number" ? st.n : "count" in st.n ? countMatching(s, { ...st.n.count, other: true }, st.n.zone, src.controller, c.id) * (st.n.times ?? 1) : 0;
+      if (n <= 0) continue;
+      c.counters[st.counter] = (c.counters[st.counter] ?? 0) + n;
+      log(s, `${face.name} enters with ${n} more ${st.counter} counter${n === 1 ? "" : "s"} (${faceOf(s, src).name}).`);
+    }
+  }
+  if ((c.counters["+1/+1"] ?? 0) > 0) fire(s, "plusCounters", { card: c });
   if (script.chooseType && c.controller === YOU) c.askType = true;
   fire(s, "enters", { card: c, x: o.x ?? 0 });
   if (info.subtypes.includes("saga")) addLore(s, c);
@@ -195,6 +210,11 @@ export function addLore(s: GameState, c: Card) {
 /** The final chapter number of a Saga, or 0. */
 export function lastChapter(s: GameState, c: Card): number {
   return Math.max(0, ...scriptOf(s, c).triggered.flatMap((t) => t.chapters ?? []));
+}
+
+/** Call after putting counters on a permanent, so "whenever you put +1/+1 counters on" triggers. */
+export function countersPut(s: GameState, c: Card, kind: string) {
+  if (kind === "+1/+1" && c.zone === "battlefield") fire(s, "plusCounters", { card: c });
 }
 
 export function shuffleLibrary(s: GameState, who = YOU) {

@@ -192,6 +192,21 @@ describe("card text parser", () => {
     for (const n of ["Rise of the Hobgoblins", "Spell Swindle"]) expect(automation(def(n)).manual.length, n).toBeGreaterThan(0);
   });
 
+  it("reads more triggers and conditions", () => {
+    const trig = (n: string) => compileFace(def(n), 0).triggered.map((x) => [x.event, x.subject, JSON.stringify(x.effects)]);
+    expect(trig("Angel of Finality")).toEqual([["enters", "self", '[{"op":"exileGraveyard","who":{"target":0}}]']]);
+    expect(trig("Felidar Sovereign")[0]![2]).toBe('[{"op":"if","cond":{"lifeMin":40},"then":[{"op":"win"}]}]');
+    expect(trig("Knight of the White Orchid")[0]![2]).toContain('"opponentMore":{"types":["land"]}');
+    expect(trig("Angelic Sleuth")[0]![2]).toContain('"eventHadCounters":true');
+    expect(trig("Exemplar of Light")[1]!.slice(0, 2)).toEqual(["plusCounters", "self"]);
+    expect(compileFace(def("Tome of Legends"), 0).triggered.map((x) => [x.event, x.filter])).toEqual([
+      ["enters", { commander: true, controller: "you" }], ["attacks", { commander: true, controller: "you" }],
+    ]);
+    expect(compileFace(def("Giada, Font of Hope"), 0).manual).toEqual([]);
+    // Abilities that work from the graveyard never see the event, so they stay manual.
+    for (const n of ["Vivi's Persistence", "Bloodghast"]) expect(automation(def(n)).manual.length, n).toBeGreaterThan(0);
+  });
+
   it("finds the tokens a card mentions", () => {
     const of = (n: string) => mentionedTokens(def(n).faces[0]!.oracleText).map((m) => [m.n, m.token.name, m.variable, m.token.keywords.join()]);
     expect(of("Ovika, Enigma Goliath")).toEqual([[1, "Phyrexian Goblin", false, ""]]);

@@ -504,6 +504,11 @@ function Side({ s, t, targets, onTarget }: { s: GameState; t: TableApi; targets:
     <aside className="flex w-56 flex-none flex-col border-l border-line bg-panel">
       <DropZone t={t} to={{ zone: "stack", player: YOU }} className="max-h-[55%] overflow-y-auto border-b border-line p-3" aria-label="The stack">
         <h2 className="mb-1 font-bold">Stack</h2>
+        {s.mode === "rules" && (
+          <label className="mb-2 flex items-center gap-2 text-sm" title="Turn this off to respond to your own triggers, for example to cast Demonic Consultation with Thassa's Oracle's trigger waiting.">
+            <input type="checkbox" checked={s.autoResolve !== false} onChange={(e) => void act({ type: "autoResolve", on: e.target.checked })} /> Resolve triggers automatically
+          </label>
+        )}
         {!s.stack.length && <p className="text-sm text-muted">Empty</p>}
         <ol className="space-y-2">
           {[...s.stack].reverse().map((i, n) => {

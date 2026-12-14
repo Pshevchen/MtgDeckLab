@@ -65,6 +65,8 @@ export interface Filter {
   name?: string;
   /** Shares the creature type chosen for the source ("of the chosen type"). */
   chosenType?: boolean;
+  /** Your commander. */
+  commander?: boolean;
   /** At least one of these must also match ("artifact or Goblin"). */
   anyOf?: Filter[];
 }
@@ -89,7 +91,11 @@ export type Condition =
   | { handSizeMax: number }
   | { count: Filter; zone: "battlefield" | "graveyard"; min: number }
   | { lifeMin: number }
-  | { kicked: true };
+  | { kicked: true }
+  /** "If an opponent controls more lands than you". */
+  | { opponentMore: Filter }
+  /** "If it had counters on it", for a trigger about a card leaving. */
+  | { eventHadCounters: true };
 
 export interface TokenSpec {
   name: string;
@@ -227,7 +233,7 @@ export interface ActivatedAbility {
 
 export const TRIGGER_EVENTS = [
   "enters", "dies", "leaves", "attacks", "combatDamagePlayer", "cast", "draw", "gainLife", "sacrifice", "discard",
-  "upkeep", "drawStep", "main1", "combat", "end", "chapter", "youAttack",
+  "upkeep", "drawStep", "main1", "combat", "end", "chapter", "youAttack", "plusCounters",
 ] as const;
 export type TriggerEvent = (typeof TRIGGER_EVENTS)[number];
 
@@ -261,7 +267,9 @@ export type StaticAbility =
   | { kind: "extraLand"; n: number; text: string }
   | { kind: "noMaxHand"; text: string }
   | { kind: "noUntap"; text: string }
-  | { kind: "doubleTokens"; text: string };
+  | { kind: "doubleTokens"; text: string }
+  /** "Each other Angel you control enters with an additional +1/+1 counter on it for each Angel you already control." */
+  | { kind: "othersEnterWith"; affects: Filter; counter: string; n: Amount; text: string };
 
 export type EntersTapped =
   | "always"
@@ -374,6 +382,8 @@ export interface StackItem {
   optional?: boolean;
   isCopy?: boolean;
   exileOnResolve?: boolean;
+  /** The card that caused a trigger had counters on it at that moment. */
+  eventHadCounters?: boolean;
 }
 
 export type Pending =
@@ -464,6 +474,8 @@ export interface GameState {
   triggers: StackItem[];
   resolution: Resolution | null;
   pending: Pending | null;
+  /** Triggered abilities resolve by themselves unless this is false. */
+  autoResolve?: boolean;
   drewFromEmpty: boolean;
   result: string | null;
   log: LogEntry[];

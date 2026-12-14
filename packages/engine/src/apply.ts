@@ -4,7 +4,7 @@ import type { Action, ActionInput } from "./actions.ts";
 import { emptyPool } from "./mana.ts";
 import { makeRng } from "./rng.ts";
 import { isPermanentCard, nameOf, player, you } from "./rules/chars.ts";
-import { changeLife, createTokens, draw, log, makeCard, moveCard, shuffleLibrary } from "./rules/core.ts";
+import { changeLife, createTokens, draw, log, makeCard, moveCard, shuffleLibrary, countersPut } from "./rules/core.ts";
 import { activate, cast, playLand, tapForMana } from "./rules/play.ts";
 import { answer, arrange, endGame, resolveTop, settle } from "./rules/resolve.ts";
 import { advance, beginTurn, declareAttackers, declareBlockers, nextTurn, releaseRules, tabletopNextTurn } from "./rules/turn.ts";
@@ -214,6 +214,7 @@ function run(s: GameState, a: Action, force: boolean) {
       const c = need(s, a.id);
       c.counters[a.kind] = Math.max(0, (c.counters[a.kind] ?? 0) + a.delta);
       if (!c.counters[a.kind]) delete c.counters[a.kind];
+      if (a.delta > 0) countersPut(s, c, a.kind);
       return log(s, `${nameOf(s, a.id)}: ${c.counters[a.kind] ?? 0} ${a.kind}.`);
     }
     case "note":
@@ -282,6 +283,9 @@ function run(s: GameState, a: Action, force: boolean) {
     case "renamePlayer":
       player(s, a.player).name = a.name;
       return;
+    case "autoResolve":
+      s.autoResolve = a.on;
+      return log(s, a.on ? "Triggered abilities resolve by themselves." : "Triggered abilities wait on the stack until you resolve them.");
   }
 }
 

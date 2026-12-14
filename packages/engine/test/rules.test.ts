@@ -141,7 +141,7 @@ describe("the stack and targets", () => {
     const t = new Table(board({ hand: ["Sol Ring", "Arcane Signet", "Grapeshot"], battlefield: ["Mountain", "Mountain", "Mountain", "Mountain", "Mountain"] }));
     t.cast("Sol Ring").resolve();
     t.cast("Arcane Signet").resolve();
-    t.cast("Grapeshot").targets("p1").resolve(); // storm trigger
+    t.cast("Grapeshot").targets("p1"); // the storm trigger resolves by itself
     expect(t.s.stack).toHaveLength(3);
     t.resolve().resolve().resolve();
     expect(t.opp.life).toBe(17);
@@ -198,8 +198,7 @@ describe("state-based actions", () => {
     t.cast("Rancor").targets(bears).resolve();
     expect(chars(t.s, t.s.cards[bears]!)).toMatchObject({ power: 4, toughness: 2 });
     t.cast("Lightning Bolt").targets(bears).resolve();
-    expect(t.count("Rancor", "graveyard")).toBe(1);
-    t.resolve(); // Rancor's own trigger
+    // Rancor's own trigger has already resolved.
     expect(t.count("Rancor", "hand")).toBe(1);
   });
 
@@ -291,12 +290,22 @@ describe("tokens", () => {
 
   it("Ovika makes hasty Goblins equal to the spell's mana value", () => {
     const t = new Table(board({ hand: ["Divination", "Grizzly Bears"], battlefield: ["Ovika, Enigma Goliath", "Island", "Island", "Island", "Forest", "Forest"] }));
-    t.cast("Divination").resolve();
+    t.cast("Divination");
     expect(t.s.pending).toBeNull();
+    expect(t.s.stack.map((i) => i.name)).toEqual(["Divination"]);
     expect(goblins(t)).toHaveLength(3);
     expect(goblins(t).every((c) => chars(t.s, c).keywords.includes("haste") && chars(t.s, c).power === 1)).toBe(true);
     expect(t.s.cards[t.find("Ovika, Enigma Goliath")]!.mods).toHaveLength(0);
     t.resolve().cast("Grizzly Bears").resolve();
+    expect(goblins(t)).toHaveLength(3);
+  });
+
+  it("with auto-resolve off, Ovika's trigger waits on the stack", () => {
+    const t = new Table(board({ hand: ["Divination"], battlefield: ["Ovika, Enigma Goliath", "Island", "Island", "Island"] }));
+    t.do({ type: "autoResolve", on: false }).cast("Divination");
+    expect(t.s.stack.map((i) => i.kind)).toEqual(["spell", "triggered"]);
+    expect(goblins(t)).toHaveLength(0);
+    t.resolve();
     expect(goblins(t)).toHaveLength(3);
   });
 
@@ -335,6 +344,47 @@ describe("tokens", () => {
     if (t.s.pending?.kind === "commander") t.yes(false);
     t.resolve();
     expect(chars(t.s, goblins(t)[0]!).power).toBe(n);
+  });
+});
+
+describe("enter and counter triggers", () => {
+  const counters = (t: Table, id: string) => t.s.cards[id]!.counters["+1/+1"] ?? 0;
+
+  it("Giada gives each other Angel a counter for each Angel already there", () => {
+    const t = new Table(board({ hand: ["Serra Angel", "Grizzly Bears"], battlefield: ["Giada, Font of Hope", "Serra Angel", ...Array<string>(7).fill("Plains")] }));
+    const before = new Set(t.s.battlefield);
+    t.cast("Serra Angel").resolve();
+    const angel = t.s.battlefield.find((id) => !before.has(id))!;
+    expect(counters(t, angel)).toBe(2);
+    expect(counters(t, t.find("Giada, Font of Hope"))).toBe(0);
+    t.do({ type: "move", ids: [t.find("Grizzly Bears")], to: "battlefield" }, true);
+    expect(counters(t, t.find("Grizzly Bears"))).toBe(0);
+  });
+
+  it("Lyra puts counters on Angels when you gain life, and Exemplar draws once a turn", () => {
+    const t = new Table(board({ battlefield: ["Lyra, Archangel of Dawn", "Exemplar of Light"] }));
+    const hand = t.me.zones.hand.length;
+    t.do({ type: "life", player: "p0", delta: 2 });
+    expect(counters(t, t.find("Lyra, Archangel of Dawn"))).toBe(1);
+    expect(counters(t, t.find("Exemplar of Light"))).toBe(2);
+    expect(t.me.zones.hand).toHaveLength(hand + 1);
+    t.do({ type: "life", player: "p0", delta: 2 });
+    expect(t.me.zones.hand).toHaveLength(hand + 1);
+  });
+
+  it("Angelic Sleuth investigates only for permanents that had counters", () => {
+    const t = new Table(board({ battlefield: ["Angelic Sleuth", "Grizzly Bears", "Serra Angel"] }));
+    t.do({ type: "move", ids: [t.find("Grizzly Bears")], to: "graveyard" }, true);
+    expect(t.count("Clue", "battlefield")).toBe(0);
+    t.do({ type: "counter", id: t.find("Serra Angel"), kind: "+1/+1", delta: 1 });
+    t.do({ type: "move", ids: [t.find("Serra Angel")], to: "graveyard" }, true);
+    expect(t.count("Clue", "battlefield")).toBe(1);
+  });
+
+  it("Felidar Sovereign wins at 40 life", () => {
+    const t = new Table(board({ battlefield: ["Felidar Sovereign"] }));
+    t.do({ type: "life", player: "p0", delta: 20 }).do({ type: "nextTurn" });
+    expect(t.s.result).toMatch(/win/i);
   });
 });
 
@@ -439,6 +489,8 @@ describe("commander", () => {
 describe("combos and manual cards", () => {
   it("Demonic Consultation + Thassa's Oracle wins", () => {
     const t = new Table(board({ hand: ["Thassa's Oracle", "Demonic Consultation"], battlefield: ["Island", "Island", "Swamp"], filler: 60 }));
+    // The combo answers Oracle's trigger, so it has to wait on the stack.
+    t.do({ type: "autoResolve", on: false });
     t.cast("Thassa's Oracle").resolve();
     expect(t.s.stack).toHaveLength(1);
     t.cast("Demonic Consultation").resolve();

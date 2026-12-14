@@ -10,7 +10,7 @@ import {
   player, scriptOf, you,
 } from "./chars.ts";
 import {
-  changeLife, createTokens, dealDamage, destroy, discardCards, draw, fire, isLegendary, lastChapter, log, moveCard, newId, sacrifice,
+  changeLife, countersPut, createTokens, dealDamage, destroy, discardCards, draw, fire, isLegendary, lastChapter, log, moveCard, newId, sacrifice,
   shuffleLibrary, tokenDef,
 } from "./core.ts";
 
@@ -78,6 +78,11 @@ function holds(s: GameState, r: Resolution, c: Condition): boolean {
   if ("handSizeMax" in c) return you(s).zones.hand.length <= c.handSizeMax;
   if ("lifeMin" in c) return you(s).life >= c.lifeMin;
   if ("kicked" in c) return r.item.kicked;
+  if ("eventHadCounters" in c) return !!r.item.eventHadCounters;
+  if ("opponentMore" in c) {
+    const mine = countMatching(s, { ...c.opponentMore, controller: "you" }, "battlefield", r.item.controller, "");
+    return opponents(s).some((p) => countMatching(s, { ...c.opponentMore, controller: "you" }, "battlefield", p.id, "") > mine);
+  }
   return countMatching(s, c.count, c.zone, r.item.controller, r.item.cardId) >= c.min;
 }
 
@@ -336,6 +341,7 @@ function exec(s: GameState, r: Resolution, e: Effect): Step {
         if (c.zone !== "battlefield") continue;
         c.counters[e.kind] = (c.counters[e.kind] ?? 0) + n;
         log(s, `${n} ${e.kind} counter${n === 1 ? "" : "s"} on ${nameOf(s, id)}.`);
+        if (n > 0) countersPut(s, c, e.kind);
       }
       return;
     }
@@ -394,6 +400,8 @@ function exec(s: GameState, r: Resolution, e: Effect): Step {
       for (const id of a.ids!) {
         const counters = s.cards[id]?.counters ?? player(s, id).counters;
         for (const k of Object.keys(counters)) if (counters[k]! > 0) counters[k]!++;
+        const c = s.cards[id];
+        if (c && (c.counters["+1/+1"] ?? 0) > 0) countersPut(s, c, "+1/+1");
       }
       return;
     }
@@ -706,7 +714,7 @@ export function stateBasedActions(s: GameState): boolean {
 /** Runs everything that happens without a player decision, stopping at the next choice. */
 export function settle(s: GameState) {
   if (s.mode !== "rules") return;
-  for (let guard = 0; guard < 2000; guard++) {
+  for (let guard = 0; guard < 20000; guard++) {
     if (s.phase !== "playing" || s.pending) return;
     if (s.resolution) {
       runResolution(s);
@@ -720,8 +728,16 @@ export function settle(s: GameState) {
       continue;
     }
     const open = s.stack.findLast((i) => i.unannounced);
-    if (!open) return;
-    announce(s, open);
+    if (open) {
+      announce(s, open);
+      continue;
+    }
+    // Nobody else can respond, so triggered abilities resolve straight away unless the player wants to stop at each.
+    if (s.autoResolve !== false && s.stack.at(-1)?.kind === "triggered") {
+      resolveTop(s);
+      continue;
+    }
+    return;
   }
   throw new RuleError("This kept repeating without end, so it was stopped.");
 }
