@@ -6,7 +6,7 @@ import { makeRng } from "../rng.ts";
 import type { Amount, Answer, Card, Condition, Effect, GameState, Pending, Ref, Resolution, StackItem, TargetSpec, Who } from "../types.ts";
 import { RuleError, YOU } from "../types.ts";
 import {
-  chars, commanderIdentity, countMatching, devotion, faceOf, hasVariableToughness, isPermanentCard, isType, matchesCard, nameOf, opponents,
+  chars, commanderIdentity, countMatching, devotion, evalAmount, faceOf, hasUnknownToughness, typesOf, isPermanentCard, isType, matchesCard, nameOf, opponents,
   player, scriptOf, you,
 } from "./chars.ts";
 import {
@@ -22,6 +22,7 @@ function refIds(s: GameState, r: Resolution, ref: Ref): string[] {
   if (ref === "self") return [r.item.cardId];
   if (ref === "event") return r.item.eventCard ? [r.item.eventCard] : [];
   if (ref === "chosen") return r.chosen;
+  if (ref === "linked") return [...(r.item.linked ?? s.cards[r.item.cardId]?.linked ?? [])];
   if (ref === "attached") {
     const a = s.cards[r.item.cardId]?.attachedTo;
     return a ? [a] : [];
@@ -56,12 +57,12 @@ function whoIds(s: GameState, r: Resolution, who: Who): string[] {
 function amount(s: GameState, r: Resolution, a: Amount): number {
   if (typeof a === "number") return a;
   if (a === "X") return r.item.x;
-  if ("count" in a) return countMatching(s, a.count, a.zone, r.item.controller, r.item.cardId) * (a.times ?? 1);
-  if ("devotion" in a) return devotion(s, a.devotion);
+  if ("sum" in a) return a.sum.reduce<number>((n, x) => n + amount(s, r, x), 0) * (a.times ?? 1);
   if ("greatest" in a) {
     const all = s.battlefield.filter((id) => matchesCard(s, a.among, s.cards[id]!, r.item.controller, r.item.cardId));
     return Math.max(0, ...all.map((id) => chars(s, s.cards[id]!)[a.greatest] ?? 0));
   }
+  if (!("of" in a)) return evalAmount(s, a, { you: r.item.controller, source: s.cards[r.item.cardId], x: r.item.x, spent: r.item.spent ?? 0 });
   const c = s.cards[refIds(s, r, a.of)[0] ?? ""];
   if (!c) return 0;
   if ("counters" in a) return (c.zone !== "battlefield" && c.last?.counters ? c.last.counters : c.counters)[a.counters] ?? 0;
@@ -79,6 +80,7 @@ function holds(s: GameState, r: Resolution, c: Condition): boolean {
   if ("lifeMin" in c) return you(s).life >= c.lifeMin;
   if ("kicked" in c) return r.item.kicked;
   if ("eventHadCounters" in c) return !!r.item.eventHadCounters;
+  if ("amount" in c) return amount(s, r, c.amount) <= amount(s, r, c.atMost);
   if ("opponentMore" in c) {
     const mine = countMatching(s, { ...c.opponentMore, controller: "you" }, "battlefield", r.item.controller, "");
     return opponents(s).some((p) => countMatching(s, { ...c.opponentMore, controller: "you" }, "battlefield", p.id, "") > mine);
@@ -190,10 +192,17 @@ function exec(s: GameState, r: Resolution, e: Effect): Step {
     case "exile":
     case "bounce": {
       const ids = cardIds(s, r, e.what);
+      const until = e.op === "exile" && !!e.until;
+      // If the source is already gone, "until it leaves" is over before it starts.
+      if (until && s.cards[src]?.zone !== "battlefield") return;
       for (const id of ids) {
         log(s, e.op === "exile" ? `${nameOf(s, id)} is exiled.` : `${nameOf(s, id)} returns to hand.`);
         leaveStack(s, id);
         moveCard(s, id, e.op === "exile" ? "exile" : "hand", { batch: ids });
+        const by = s.cards[src];
+        if (e.op !== "exile" || id === src || by?.zone !== "battlefield" || s.cards[id]?.zone !== "exile") continue;
+        if (until) (by.holds ??= []).push(id);
+        if (e.link) (by.linked ??= []).push(id);
       }
       return;
     }
@@ -205,7 +214,7 @@ function exec(s: GameState, r: Resolution, e: Effect): Step {
       }
       return;
     case "sacrifice":
-      return sacrifice(s, cardIds(s, r, e.what).filter((id) => s.cards[id]!.controller === r.item.controller));
+      return sacrifice(s, cardIds(s, r, e.what).filter((id) => e.byController || s.cards[id]!.controller === r.item.controller));
     case "sacrificeChoice": {
       const from = s.battlefield.filter((id) => matchesCard(s, e.filter, s.cards[id]!, YOU, src));
       const n = Math.min(amount(s, r, e.n), from.length);
@@ -345,6 +354,16 @@ function exec(s: GameState, r: Resolution, e: Effect): Step {
       }
       return;
     }
+    case "playerCounter": {
+      const n = amount(s, r, e.n);
+      if (n <= 0) return;
+      for (const id of whoIds(s, r, e.who)) {
+        const { counters } = player(s, id);
+        counters[e.kind] = (counters[e.kind] ?? 0) + n;
+        log(s, `${nameOf(s, id)} ${id === YOU ? "get" : "gets"} ${n} ${e.kind} counter${n === 1 ? "" : "s"} (${counters[e.kind]} in all).`);
+      }
+      return;
+    }
     case "pump": {
       const sign = e.negative ? -1 : 1;
       const power = amount(s, r, e.power) * sign;
@@ -365,13 +384,22 @@ function exec(s: GameState, r: Resolution, e: Effect): Step {
       if (item!.kind === "spell" && !item!.isCopy && s.cards[item!.cardId]?.zone === "stack") moveCard(s, item!.cardId, "graveyard");
       return;
     }
-    case "returnToBattlefield":
-      for (const id of cardIds(s, r, e.what)) {
-        if (s.cards[id]!.zone === "battlefield") continue;
+    case "returnToBattlefield": {
+      const by = s.cards[src]?.zone === "battlefield" ? s.cards[src] : undefined;
+      const ids = cardIds(s, r, e.what).filter((id) => s.cards[id]!.zone !== "battlefield");
+      if (e.attach) {
+        if (!by) return; // "if it's on the battlefield"
+        if (!isType(s, by, "enchantment") || !typesOf(s, by).subtypes.includes("aura")) by.aura = true;
+        by.attachedTo = null;
+      }
+      for (const id of ids) {
         log(s, `${nameOf(s, id)} returns to the battlefield.`);
-        moveCard(s, id, "battlefield", { controller: r.item.controller, ...(e.tapped ? { tapped: true } : {}) });
+        moveCard(s, id, "battlefield", { controller: e.owner ? s.cards[id]!.owner : r.item.controller, ...(e.tapped ? { tapped: true } : {}) });
+        if (by && e.attach) by.attachedTo = id;
+        if (by && e.link) (by.linked ??= []).push(id);
       }
       return;
+    }
     case "attach": {
       const t = r.item.targets[e.target];
       const c = s.cards[src];
@@ -481,7 +509,7 @@ function castForFree(s: GameState, id: string) {
   fire(s, "cast", { card: c });
 }
 
-export function spellItem(s: GameState, c: Card, o: { x: number; kicked: boolean; exileOnResolve?: boolean }): StackItem {
+export function spellItem(s: GameState, c: Card, o: { x: number; kicked: boolean; spent?: number; exileOnResolve?: boolean }): StackItem {
   const script = scriptOf(s, c);
   const face = faceOf(s, c);
   const permanent = isPermanentCard(s, c);
@@ -490,7 +518,7 @@ export function spellItem(s: GameState, c: Card, o: { x: number; kicked: boolean
   return {
     id: newId(s, "s"), kind: "spell", cardId: c.id, def: c.def, face: c.face, name: face.name, text: face.oracleText, controller: YOU,
     targetSpecs: specs, targets: [], effects: permanent ? [] : [...(script.spell?.effects ?? [])], ...(modes ? { modes } : {}),
-    x: o.x, kicked: o.kicked, eventCard: null, ...(specs.length || modes ? { unannounced: true } : {}),
+    x: o.x, kicked: o.kicked, ...(o.spent ? { spent: o.spent } : {}), eventCard: null, ...(specs.length || modes ? { unannounced: true } : {}),
     ...(o.exileOnResolve ? { exileOnResolve: true } : {}),
   };
 }
@@ -507,7 +535,7 @@ export function endGame(s: GameState, result: string) {
 
 // ---------------------------------------------------------------- targets
 
-export function legalTargets(s: GameState, spec: TargetSpec, controller: string, sourceId: string): string[] {
+export function legalTargets(s: GameState, spec: TargetSpec, controller: string, sourceId: string, targeted = true): string[] {
   const out: string[] = [];
   if (spec.kind === "player" || spec.kind === "any") out.push(...s.players.filter((p) => !p.lost).map((p) => p.id));
   if (spec.kind === "opponent") out.push(...opponents(s).map((p) => p.id));
@@ -517,7 +545,7 @@ export function legalTargets(s: GameState, spec: TargetSpec, controller: string,
       const look = chars(s, c);
       if (spec.kind === "any" && !look.info.types.some((t) => ["creature", "planeswalker", "battle"].includes(t))) continue;
       if (spec.filter && (!matches(spec.filter, look, controller) || (spec.filter.other && id === sourceId))) continue;
-      if (look.keywords.includes("shroud") || (look.keywords.includes("hexproof") && c.controller !== controller)) continue;
+      if (targeted && (look.keywords.includes("shroud") || (look.keywords.includes("hexproof") && c.controller !== controller))) continue;
       out.push(id);
     }
   }
@@ -594,7 +622,7 @@ function finishSpell(s: GameState, item: StackItem, fizzled = false) {
   if (!c || c.zone !== "stack") return;
   if (!fizzled && isPermanentCard(s, c)) {
     const target = item.targetSpecs.length ? item.targets[0] : null;
-    moveCard(s, c.id, "battlefield", { controller: item.controller, x: item.x, attachTo: target ?? null });
+    moveCard(s, c.id, "battlefield", { controller: item.controller, x: item.x, kicked: item.kicked, spent: item.spent ?? 0, attachTo: target ?? null });
     return;
   }
   const adventure = !fizzled && s.defs[c.def]!.layout === "adventure" && c.face === 1;
@@ -653,12 +681,23 @@ export function stateBasedActions(s: GameState): boolean {
     return true;
   }
 
+  const unattached = s.battlefield.find((id) => s.cards[id]!.askHost);
+  if (unattached) {
+    const c = s.cards[unattached]!;
+    const enchant = scriptOf(s, c).enchant;
+    const from = enchant ? legalTargets(s, enchant, c.controller, unattached, false).filter((id) => id !== unattached) : [];
+    if (from.length) s.pending = { kind: "host", title: `${nameOf(s, unattached)} enters: choose what it enchants`, cardId: unattached, from, min: 1, max: 1 };
+    else delete c.askHost;
+    return true;
+  }
+
   const dying: string[] = [];
   const toGraveyard: string[] = [];
   let changed = false;
   for (const id of s.battlefield) {
     const c = s.cards[id]!;
     const look = chars(s, c);
+    if (c.unsized && (look.toughness ?? 0) > 0) delete c.unsized;
     const plus = c.counters["+1/+1"] ?? 0;
     const minus = c.counters["-1/-1"] ?? 0;
     if (plus && minus) {
@@ -667,14 +706,16 @@ export function stateBasedActions(s: GameState): boolean {
       c.counters["-1/-1"] = minus - n;
       changed = true;
     }
-    if (look.info.types.includes("creature") && look.toughness !== null && !hasVariableToughness(s, c)) {
+    if (look.info.types.includes("creature") && look.toughness !== null && !hasUnknownToughness(s, c)) {
       if (look.toughness <= 0) toGraveyard.push(id);
       else if ((c.damage >= look.toughness || (c.deathtouched && c.damage > 0)) && !look.keywords.includes("indestructible")) dying.push(id);
     }
     if (look.info.types.includes("planeswalker") && (c.counters["loyalty"] ?? 0) <= 0) toGraveyard.push(id);
-    if (look.info.subtypes.includes("aura")) {
+    if (look.info.subtypes.includes("aura") || c.aura) {
       const host = c.attachedTo ? s.cards[c.attachedTo] : null;
-      if (!host || host.zone !== "battlefield") toGraveyard.push(id);
+      const onPlayer = s.players.find((p) => p.id === c.attachedTo);
+      const ok = onPlayer ? !onPlayer.lost : host ? host.zone === "battlefield" || (host.zone === "graveyard" && scriptOf(s, c).enchant?.kind === "graveyard") : c.loose;
+      if (!ok) toGraveyard.push(id);
     } else if (c.attachedTo && s.cards[c.attachedTo]?.zone !== "battlefield") {
       c.attachedTo = null;
       changed = true;
@@ -830,6 +871,15 @@ export function answer(s: GameState, a: Answer) {
       delete c.askType;
       s.pending = null;
       log(s, `${nameOf(s, c.id)}: ${type}.`);
+      return;
+    }
+    case "host": {
+      const [host] = checkPick(p.from, 1, 1, a.ids);
+      const c = s.cards[p.cardId]!;
+      c.attachedTo = host!;
+      delete c.askHost;
+      s.pending = null;
+      log(s, `${nameOf(s, c.id)} is attached to ${nameOf(s, host!)}.`);
       return;
     }
     case "legend": {

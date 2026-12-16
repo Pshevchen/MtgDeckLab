@@ -9,7 +9,7 @@ export { automation, compileFace, emptyScript, manualParts, mentionedTokens, par
 export { matches, parseFilter, parseTypeLine } from "./cards/filter.ts";
 export { faceScriptSchema, parseScript } from "./cards/schema.ts";
 export {
-  chars, commanderIdentity, defOf, devotion, faceOf, isPermanentCard, isType, nameOf, opponents, player, scriptFor, scriptOf, typesOf, you,
+  chars, commanderIdentity, defOf, devotion, faceOf, isPermanentCard, isType, nameOf, onPermanent, opponents, player, scriptFor, scriptOf, typesOf, you,
 } from "./rules/chars.ts";
 export { castingCost, landLimit, manaSources, playOptions } from "./rules/play.ts";
 export type { CostPick, PlayOption } from "./rules/play.ts";

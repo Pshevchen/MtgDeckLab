@@ -24,9 +24,14 @@ export function beginTurn(s: GameState) {
     c.usedAbilities = [];
     if (c.controller !== YOU) continue;
     c.sick = false;
-    if (s.mode === "rules" && scriptOf(s, c).statics.some((x) => x.kind === "noUntap")) continue;
+    if (s.mode === "rules" && staysTapped(s, c)) continue;
     c.tapped = false;
   }
+}
+
+function staysTapped(s: GameState, c: Card): boolean {
+  if (scriptOf(s, c).statics.some((x) => x.kind === "noUntap" && !x.affects)) return true;
+  return s.battlefield.some((id) => s.cards[id]!.attachedTo === c.id && scriptOf(s, s.cards[id]!).statics.some((x) => x.kind === "noUntap" && x.affects === "attached"));
 }
 
 export function endOfTurnCleanup(s: GameState) {

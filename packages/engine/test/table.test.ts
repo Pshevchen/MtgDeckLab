@@ -185,7 +185,7 @@ describe("card text parser", () => {
   });
 
   it("marks what it does not understand instead of guessing", () => {
-    for (const n of ["Rhystic Study", "Teferi's Protection", "Propaganda", "Meren of Clan Nel Toth"]) expect(automation(def(n)).manual.length, n).toBeGreaterThan(0);
+    for (const n of ["Rhystic Study", "Teferi's Protection", "Propaganda", "Mizzix of the Izmagnus", "Hedge Shredder"]) expect(automation(def(n)).manual.length, n).toBeGreaterThan(0);
   });
 
   it("leaves an X it can't know to the player", () => {
@@ -205,6 +205,17 @@ describe("card text parser", () => {
     expect(compileFace(def("Giada, Font of Hope"), 0).manual).toEqual([]);
     // Abilities that work from the graveyard never see the event, so they stay manual.
     for (const n of ["Vivi's Persistence", "Bloodghast"]) expect(automation(def(n)).manual.length, n).toBeGreaterThan(0);
+  });
+
+  it("reads counters that go on a player", () => {
+    const daxos = compileFace(def("Daxos the Returned"), 0);
+    expect(daxos.triggered[0]).toMatchObject({ event: "cast", filter: { types: ["enchantment"] }, effects: [{ op: "playerCounter", who: "you", kind: "experience", n: 1 }] });
+    const ezuri = compileFace(def("Ezuri, Claw of Progress"), 0);
+    expect(ezuri.triggered.map((t) => t.effects)).toEqual([
+      [{ op: "playerCounter", who: "you", kind: "experience", n: 1 }],
+      [{ op: "counter", what: { target: 0 }, kind: "+1/+1", n: { playerCounters: "experience" } }],
+    ]);
+    expect(parseScript(JSON.parse(JSON.stringify(compileFace(def("Meren of Clan Nel Toth"), 0)))).triggered).toHaveLength(2);
   });
 
   it("finds the tokens a card mentions", () => {

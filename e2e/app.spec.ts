@@ -307,6 +307,25 @@ test("tokens and counters: automatic for Ovika, by hand when a card asks", async
   await dialog.getByRole("button", { name: "Add 2" }).click();
   await expect(page.getByLabel(field).getByTitle("2 +1/+1")).toHaveCount(3);
 
+  // Counters on yourself, such as experience, use the same button.
+  await page.getByRole("button", { name: "Counters", exact: true }).click();
+  await page.getByRole("button", { name: "You: options" }).click();
+  await dialog.getByRole("button", { name: "Add 1" }).click();
+  await expect(page.getByText("1 experience", { exact: true })).toBeVisible();
+
+  // An Aura that wasn't cast asks what it enchants. A Curse goes on a player, and says whose.
+  await page.getByRole("button", { name: "You: options" }).click();
+  await page.getByRole("menuitem", { name: /Add a card from outside/ }).click();
+  await page.getByRole("combobox", { name: "Card to add" }).fill("Curse of Verbosity");
+  await page.getByRole("option", { name: "Curse of Verbosity" }).first().getByRole("button").click();
+  await page.getByRole("button", { name: "Add Curse of Verbosity" }).click();
+  const host = page.getByRole("region", { name: /choose what it enchants/ });
+  await host.getByRole("button", { name: "Opponent 1" }).click();
+  await host.getByRole("button", { name: "Confirm" }).click();
+  await expect(card(page, field, "Curse of Verbosity").getByTitle("Attached to Opponent 1")).toBeVisible();
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: `${SHOTS}/curse.png` });
+
   // Manaform Hellkite is done by hand, and its prompt offers the token.
   await page.getByRole("button", { name: "You: options" }).click();
   await page.getByRole("menuitem", { name: /Add a card from outside/ }).click();

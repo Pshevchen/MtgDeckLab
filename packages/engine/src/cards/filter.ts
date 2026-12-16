@@ -93,6 +93,7 @@ export function parseFilter(phrase: string): Filter | null {
     else if (lower.startsWith("non") && CARD_TYPES.includes(lower.slice(3))) (f.notTypes ??= []).push(lower.slice(3));
     else if (lower.startsWith("non") && SUPERTYPES.includes(lower.slice(3))) (f.notSupertypes ??= []).push(lower.slice(3));
     else if (SUPERTYPES.includes(lower)) (f.supertypes ??= []).push(lower);
+    else if (/^non-[A-Z][a-z'-]+$/.test(raw)) (f.notSubtypes ??= []).push(singular(raw.slice(4)));
     else if (lower === "historic") return null;
     else if (CARD_TYPES.includes(word)) {
       alt.types.push(word);
@@ -108,6 +109,8 @@ export function parseFilter(phrase: string): Filter | null {
   }
   if (!sawNoun) return null;
   const real = alts.filter((a) => a.types.length || a.subtypes.length);
+  // "artifact or non-Aura enchantment": the "non" belongs to one half only.
+  if (f.notSubtypes && alts.length > 1) return null;
   if (real.length === 1) {
     const a = real[0]!;
     // "artifact creature" means both types; model the second as an extra condition.
@@ -179,6 +182,7 @@ export function matches(f: Filter, c: Characteristics, you: string): boolean {
   if (f.types?.length && !f.types.some((t) => (t === "permanent" ? isPermanentType(info) : info.types.includes(t)))) return false;
   if (f.notTypes?.some((t) => info.types.includes(t))) return false;
   if (f.subtypes?.length && !f.subtypes.some((t) => info.subtypes.includes(singular(t)) || (c.keywords.includes("changeling") && !NON_CREATURE_SUBTYPES.has(singular(t))))) return false;
+  if (f.notSubtypes?.some((t) => info.subtypes.includes(singular(t)) || (c.keywords.includes("changeling") && !NON_CREATURE_SUBTYPES.has(singular(t))))) return false;
   if (f.supertypes?.some((t) => !info.supertypes.includes(t))) return false;
   if (f.notSupertypes?.some((t) => info.supertypes.includes(t))) return false;
   if (f.colors?.length && !f.colors.some((x) => c.colors.includes(x))) return false;

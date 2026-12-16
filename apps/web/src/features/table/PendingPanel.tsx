@@ -54,7 +54,7 @@ export interface HandTools { token: (start?: Mentioned) => void; counters: () =>
 
 export function PendingPanel({ s, p, tools }: { s: GameState; p: Pending; tools: HandTools }) {
   switch (p.kind) {
-    case "cards": case "legend": case "handSize": return <Pick key={p.title + p.from.length} s={s} p={p} />;
+    case "cards": case "legend": case "host": case "handSize": return <Pick key={p.title + p.from.length} s={s} p={p} />;
     case "arrange": return <Arrange key={p.cards.join()} s={s} title={p.title} cards={p.cards} allow={p.allow} onDone={send} />;
     case "yesno": return <Sheet title={p.title} footer={<><button className="btn" onClick={() => send({ yes: false })}>No</button><button className="btn btn-primary" autoFocus onClick={() => send({ yes: true })}>Yes</button></>} />;
     case "commander": return <Sheet title={p.title} footer={<><button className="btn" onClick={() => send({ yes: false })}>Leave it there</button><button className="btn btn-primary" autoFocus onClick={() => send({ yes: true })}>Command zone</button></>} />;
@@ -84,7 +84,7 @@ export function PendingPanel({ s, p, tools }: { s: GameState; p: Pending; tools:
   }
 }
 
-function Pick({ s, p }: { s: GameState; p: Extract<Pending, { kind: "cards" | "legend" | "handSize" }> }) {
+function Pick({ s, p }: { s: GameState; p: Extract<Pending, { kind: "cards" | "legend" | "host" | "handSize" }> }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
   const inLibrary = p.from.some((id) => s.cards[id]?.zone === "library");

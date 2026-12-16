@@ -1,4 +1,4 @@
-import { chars, defOf, faceOf, isType } from "@mdl/engine";
+import { chars, defOf, faceOf, isType, nameOf, onPermanent } from "@mdl/engine";
 import type { Card, GameState } from "@mdl/engine";
 import type { ReactNode } from "react";
 import { CardImage, hoverProps } from "../../components/cards.tsx";
@@ -26,8 +26,10 @@ export function TableCard({ t, c, width, children }: { t: TableApi; c: Card; wid
   const mark = t.mark(c.id);
   const counters = Object.entries(c.counters).filter(([, n]) => n);
   const changed = look && look.power !== null && (String(look.power) !== face.power || String(look.toughness) !== face.toughness || c.damage > 0);
+  // Curses and the like sit in their controller's row, so say what they are on.
+  const on = field && c.attachedTo && !onPermanent(s, c) ? nameOf(s, c.attachedTo) : null;
   const label = [
-    look?.name ?? face.name, look?.power != null ? `${look.power}/${look.toughness}` : "", c.tapped ? "tapped" : "", ...counters.map(([k, n]) => `${n} ${k}`), c.attacking ? "attacking" : "",
+    look?.name ?? face.name, look?.power != null ? `${look.power}/${look.toughness}` : "", c.tapped ? "tapped" : "", ...counters.map(([k, n]) => `${n} ${k}`), c.attacking ? "attacking" : "", on ? `on ${on}` : "",
   ].filter(Boolean).join(", ");
   return (
     <div
@@ -59,6 +61,7 @@ export function TableCard({ t, c, width, children }: { t: TableApi; c: Card; wid
       {c.attacking && <span className="badge top-0.5 right-0.5 bg-[#7c2d22]!">Attacks</span>}
       {c.blocking && <span className="badge top-0.5 right-0.5">Blocks</span>}
       {field && c.sick && look?.info.types.includes("creature") && !look.keywords.includes("haste") && c.controller === "p0" && <span className="badge bottom-0.5 left-0.5 font-medium text-muted" title="Can't attack or tap for abilities until your next turn">New</span>}
+      {on && <span className="badge inset-x-1 bottom-[20%] truncate text-center font-medium" title={`Attached to ${on}`}>On {on}</span>}
       {(c.note || c.chosenType) && <span className="badge inset-x-1 top-[44%] truncate text-center font-medium">{c.note || c.chosenType}</span>}
       {children}
     </div>
@@ -83,7 +86,7 @@ export function Row({ t, ids, label }: { t: TableApi; ids: string[]; label: stri
   const index = new Map<string, Card[]>();
   for (const id of ids) {
     const c = s.cards[id]!;
-    const plain = !Object.values(c.counters).some(Boolean) && !s.battlefield.some((x) => s.cards[x]!.attachedTo === id) && !c.attacking && !c.blocking && !c.note && !c.mods.length && !c.faceDown;
+    const plain = !Object.values(c.counters).some(Boolean) && !s.battlefield.some((x) => s.cards[x]!.attachedTo === id) && !c.attacking && !c.blocking && !c.note && !c.mods.length && !c.faceDown && !c.attachedTo;
     const key = `${c.def}:${c.face}:${c.tapped}:${c.sick && isType(s, c, "creature")}:${c.chosenType ?? ""}`;
     const g = plain ? index.get(key) : undefined;
     if (g && g.length < 12) g.push(c);

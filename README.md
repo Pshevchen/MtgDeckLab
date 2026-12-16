@@ -22,7 +22,7 @@ The first time, the app offers to download the card data from Scryfall (about 37
 | Combos | Finds known combos in a deck, and ones it is a card short of, then stages one as a scenario. |
 | Rules mode | The game runs turns, priority, the stack, mana, targets, combat, state-based actions and commander rules. Illegal plays are stopped with a reason and a "Do it anyway" button. Triggered abilities resolve by themselves; untick "Resolve triggers automatically" above the stack to respond to your own triggers, as in the Thassa's Oracle combo. |
 | Tabletop mode | Nothing is enforced. Drag, tap, draw and make tokens as at a table alone. You can switch modes during a game. |
-| Tokens and counters | "Create token" (K) and "Counters" (C over a card) are above the table in both modes. Tokens your cards make are listed first, and counters can go on every matching token at once. |
+| Tokens and counters | "Create token" (K) and "Counters" (C over a card) are above the table in both modes. Tokens your cards make are listed first, and counters can go on every matching token at once, or on a player (experience, energy, poison). |
 | Mid-game swaps | Right-click a card and choose "Swap for another card", for this game only or in the saved deck too. |
 | Claude | Answers questions about the open deck or game, and suggests swaps, moves, scenarios and whole decks. Nothing changes until you press Apply. |
 
