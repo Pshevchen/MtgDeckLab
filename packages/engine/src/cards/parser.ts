@@ -2,7 +2,7 @@
 // Nothing here may guess, because a wrong automatic effect is worse than asking the player.
 
 import type {
-  ActivatedAbility, Amount, CardDef, Color, CostSpec, Effect, FaceScript, Filter, ManaType, Mode, ModeChoice, Ref,
+  ActivatedAbility, Amount, CardDef, Color, Condition, CostSpec, Effect, FaceScript, Filter, ManaType, Mode, ModeChoice, Ref,
   SpellScript, TargetSpec, TokenSpec, TriggerEvent, TriggeredAbility, Who,
 } from "../types.ts";
 import { MANA_TYPES } from "../types.ts";
@@ -41,6 +41,8 @@ interface Ctx {
   isSpell: boolean;
   /** Tokens were just created, so "it" and "they" now mean those. */
   made?: boolean;
+  /** The targets "them" means, after "two target ...". */
+  them?: Ref[] | undefined;
 }
 
 function num(word: string): Amount | null {
@@ -50,11 +52,39 @@ function num(word: string): Amount | null {
   return NUMBER_WORDS[w] ?? null;
 }
 
+/** A multiple of an amount: "+2/+2 for each Aura". */
+function scale(a: Amount, by: number): Amount {
+  if (typeof a === "number") return a * by;
+  if (by === 1) return a;
+  if (typeof a === "object" && "count" in a) return { ...a, times: (a.times ?? 1) * by };
+  return { sum: [a], times: by };
+}
+
+/** True for amounts that are always known: no X, targets or other cards an effect refers to. "greatest power" could depend on itself. */
+function isSteady(a: Amount): boolean {
+  if (typeof a === "number") return true;
+  if (a === "X" || "stat" in a || "manaSpent" in a) return false;
+  if ("sum" in a) return a.sum.every(isSteady);
+  if ("greatest" in a) return a.greatest === "cmc";
+  if ("counters" in a) return a.of === "self";
+  return true;
+}
+
 /** "the number of creatures you control", "~'s power", "your devotion to blue". */
 function parseAmount(text: string, ctx: Ctx): Amount | null {
   const t = text.trim();
-  let m = t.match(/^the number of (.+)$/i);
-  if (m) return countOf(m[1]!);
+  let m = t.match(/^(\d+|one|two|three) plus (.+)$/i) ?? t.match(/^(the number of .+?) plus (the number of .+)$/i);
+  if (m) {
+    const parts = [num(m[1]!) ?? parseAmount(m[1]!, ctx), parseAmount(m[2]!, ctx)];
+    return parts[0] !== null && parts[1] != null ? { sum: parts as Amount[] } : null;
+  }
+  if ((m = t.match(/^twice (.+)$/i))) {
+    const inner = parseAmount(m[1]!, ctx);
+    return inner === null ? null : scale(inner, 2);
+  }
+  if ((m = t.match(/^the (?:total )?number of (.+)$/i))) return countOf(m[1]!);
+  if (/^your life total$/i.test(t)) return { life: true };
+  if (/^the amount of mana spent to cast (?:it|~)$/i.test(t)) return { manaSpent: true };
   if (/^x$/i.test(t)) return "X";
   if ((m = t.match(/^the greatest (power|toughness|mana value) among (.+)$/i))) {
     const among = parseFilter(m[2]!);
@@ -76,6 +106,33 @@ function parseAmount(text: string, ctx: Ctx): Amount | null {
 }
 
 function countOf(phrase: string): Amount | null {
+  const own = phrase.match(/^(experience|poison) counters? you have$/i);
+  if (own) return { playerCounters: own[1]!.toLowerCase() };
+  // Which opponent that is would have to be remembered; "opponent" alone means all of them.
+  if (/\bthat player\b/i.test(phrase)) return null;
+  // "land you control and each land card in your graveyard"
+  const both = phrase.match(/^(.+?),? and (?:for )?each (.+)$/i);
+  if (both) {
+    const parts = [countOf(both[1]!), countOf(both[2]!)];
+    return parts[0] !== null && parts[1] !== null ? { sum: parts as Amount[] } : null;
+  }
+  if (/^basic land types? among lands you control$/i.test(phrase)) return { domain: true };
+  if (/^mana spent to cast (?:it|~)$/i.test(phrase)) return { manaSpent: true };
+  const where = { your: "graveyard", all: "graveyards", "your opponents'": "opponentGraveyards" } as const;
+  let g = phrase.match(/^card types? among cards in (your|all|your opponents') graveyards?$/i);
+  if (g) return { cardTypes: where[g[1]!.toLowerCase() as keyof typeof where] };
+  if ((g = phrase.match(/^(.+? cards?) in (all|your opponents') graveyards$/i))) {
+    const f = parseFilter(g[1]!);
+    return f ? { count: f, zone: where[g[2]!.toLowerCase() as keyof typeof where] } : null;
+  }
+  if ((g = phrase.match(/^colors? among (.+ you control)$/i))) {
+    const f = parseFilter(g[1]!);
+    return f ? { colorsAmong: f } : null;
+  }
+  if ((g = phrase.match(/^(.+) attached to ~$/i))) {
+    const f = parseFilter(g[1]!);
+    return f && !f.other ? { attachments: f } : null;
+  }
   let m = phrase.match(/^(\+1\/\+1|[a-z]+) counters? on ~$/i);
   if (m) return { counters: m[1]!, of: "self" };
   if ((m = phrase.match(/^(.+?)s? in your graveyard$/i))) {
@@ -93,7 +150,11 @@ function parseObject(text: string, ctx: Ctx): Ref[] | null {
   const t = text.trim();
   if (t === "~") return ["self"];
   if (ctx.made && /^(it|them|they|those creatures|(?:the|that|those) tokens?)$/i.test(t)) return ["chosen"];
+  // "Them" after several targets means all of them, and is only clear when they were named together.
+  if (/^(them|they|those (?:creatures|cards|permanents|lands|artifacts))$/i.test(t) && ctx.targets.length > 1 && ctx.it && typeof ctx.it === "object" && "target" in ctx.it) return ctx.them ?? null;
   if (/^(it|that creature|that permanent|that card|that artifact|that land|them|those creatures|the token|that token)$/i.test(t)) return ctx.it ? [ctx.it] : null;
+  // Checked for the whole card at the end (linkUp): there must be exactly one effect this can refer to.
+  if (/^the exiled cards?$|^the (?:creature|card|permanent) (?:put onto the battlefield|exiled) with ~$/i.test(t)) return ["linked"];
   if (/^(enchanted|equipped) (creature|permanent|land|artifact)$/i.test(t)) return ["attached"];
   let m = t.match(/^(?:all|each) (.+)$/i);
   if (m) {
@@ -105,6 +166,7 @@ function parseObject(text: string, ctx: Ctx): Ref[] | null {
 
 function addTarget(ctx: Ctx, spec: TargetSpec): Ref {
   ctx.targets.push(spec);
+  ctx.them = undefined;
   const ref: Ref = { target: ctx.targets.length - 1 };
   ctx.it = ref;
   return ref;
@@ -134,10 +196,11 @@ function parseTarget(t: string, ctx: Ctx): Ref[] | null {
   if (!filter) return null;
   const refs: Ref[] = [];
   for (let i = 0; i < count; i++) refs.push(addTarget(ctx, { text: `target ${noun}`, kind, filter, ...(optional ? { optional } : {}) }));
+  if (refs.length > 1 && refs.length === ctx.targets.length) ctx.them = refs;
   return refs;
 }
 
-const VERBS = "draw|discard|mill|lose|gain|sacrifice|exile|shuffle|create|scry|surveil|search|put|proliferate|win|take";
+const VERBS = "get|draw|discard|mill|lose|gain|sacrifice|exile|shuffle|create|scry|surveil|search|put|proliferate|win|take";
 
 /** Splits "each opponent loses 2 life" into who and an imperative rest ("lose 2 life"). */
 function splitSubject(s: string, ctx: Ctx): { who: Who; rest: string; explicit: boolean } | null {
@@ -292,7 +355,10 @@ function parseClause(input: string, ctx: Ctx): Effect[] | null {
 
   // Temporary boosts.
   if ((m = s.match(/^(?:until end of turn, )?(.+?) gets? ([+-](?:\d+|x))\/([+-](?:\d+|x))(?: and gains? ([a-z, ]+?))?(?: until end of turn)?(?: for each (.+))?$/i)) && /until end of turn/i.test(s)) {
-    return pump(m[1]!, m[2]!, m[3]!, m[4], ctx, /for each/i.test(s));
+    const per = m[5] ? countOf(m[5]) : 1;
+    // "Each other creature" means other than the one that gets bigger, which is only known here for the source itself.
+    if (per === null || (m[1] !== "~" && JSON.stringify(per).includes('"other":true'))) return null;
+    return pump(m[1]!, m[2]!, m[3]!, m[4], ctx, per);
   }
   if ((m = s.match(/^(?:until end of turn, )?(.+?) gains? ([a-z, ]+?) until end of turn$/i))) {
     const keywords = parseKeywordList(m[2]!);
@@ -300,19 +366,27 @@ function parseClause(input: string, ctx: Ctx): Effect[] | null {
     return refs ? refs.map((what) => ({ op: "pump", what, power: 0, toughness: 0, keywords: keywords! })) : null;
   }
 
+  if (/^exile target player's graveyard$/i.test(s)) return [{ op: "exileGraveyard", who: addTarget(ctx, { text: "target player", kind: "player" }) as { target: number } }];
+  if (/^exile all graveyards$/i.test(s)) return [{ op: "exileGraveyard", who: "each" }];
+  if ((m = s.match(/^exile (.+) until ~ leaves the battlefield$/i))) {
+    const refs = parseObject(m[1]!, ctx);
+    return refs ? refs.map((what) => ({ op: "exile", what, until: true })) : null;
+  }
   if ((m = s.match(/^(destroy|exile|tap|untap) (.+)$/i)) && !/top .*cards? of/i.test(s)) {
     const refs = parseObject(m[2]!, ctx);
     const op = m[1]!.toLowerCase() as "destroy" | "exile" | "tap" | "untap";
     return refs ? refs.map((what) => ({ op, what })) : null;
   }
-  if ((m = s.match(/^return (.+?) to (?:its owner's|their owners'|their owner's|your) hands?$/i))) {
-    if (/from your graveyard$/i.test(m[1]!) && m[1]!.startsWith("~")) return [{ op: "bounce", what: "self" }];
-    const refs = parseObject(m[1]!, ctx);
+  if ((m = s.match(/^(?:return (.+?) to|put (the exiled cards?) into) (?:its owner's|their owners'|their owner's|your) hands?$/i))) {
+    const what = (m[1] ?? m[2])!;
+    if (/from your graveyard$/i.test(what) && what.startsWith("~")) return [{ op: "bounce", what: "self" }];
+    const refs = parseObject(what, ctx);
     return refs ? refs.map((what) => ({ op: "bounce", what })) : null;
   }
-  if ((m = s.match(/^(?:return|put) (.+?) (?:to|onto) the battlefield( tapped)?(?: under (?:your|its owner's) control)?$/i))) {
+  if ((m = s.match(/^(?:return|put) (.+?) (?:to|onto) the battlefield( tapped)?(?: under (your|its owner's|their owners'|their owner's) control)?$/i))) {
+    const owner = !!m[3] && !/^your$/i.test(m[3]);
     const refs = /^~ from your graveyard$/i.test(m[1]!) ? (["self"] as Ref[]) : parseObject(m[1]!, ctx);
-    return refs ? refs.map((what) => ({ op: "returnToBattlefield", what, ...(m![2] ? { tapped: true } : {}) })) : null;
+    return refs ? refs.map((what) => ({ op: "returnToBattlefield", what, ...(m![2] ? { tapped: true } : {}), ...(owner ? { owner } : {}) })) : null;
   }
   if ((m = s.match(/^put (.+?) on (top|the bottom) of (?:its owner's|your|their owners') librar(?:y|ies)$/i))) {
     const refs = parseObject(m[1]!, ctx);
@@ -355,8 +429,6 @@ function parseClause(input: string, ctx: Ctx): Effect[] | null {
     return refs ? refs.map((what) => ({ op: "pump", what, power: 0, toughness: 0, keywords: ["unblockable"] })) : null;
   }
   if (/^~ can't be blocked this turn$/i.test(s)) return [{ op: "pump", what: "self", power: 0, toughness: 0, keywords: ["unblockable"] }];
-  if (/^exile target player's graveyard$/i.test(s)) return [{ op: "exileGraveyard", who: addTarget(ctx, { text: "target player", kind: "player" }) as { target: number } }];
-  if (/^exile all graveyards$/i.test(s)) return [{ op: "exileGraveyard", who: "each" }];
   if ((m = s.match(/^you may play (an|two) additional lands? this turn$/i))) return [{ op: "extraLand", n: /two/i.test(m[1]!) ? 2 : 1 }];
 
   // Effects with a player as subject.
@@ -391,11 +463,13 @@ function parseClause(input: string, ctx: Ctx): Effect[] | null {
   if ((m = rest.match(new RegExp(`^exile the top (?:${N} )?cards? of (?:your|their) library$`, "i")))) {
     return [{ op: "exileTop", who, n: m[1] ? num(m[1])! : 1 }];
   }
+  if ((m = rest.match(new RegExp(`^get ${N} (experience|poison) counters?$`, "i")))) return [{ op: "playerCounter", who, kind: m[2]!.toLowerCase(), n: num(m[1]!)! }];
   if (/^lose the game$/i.test(rest)) return [{ op: "lose", who }];
   if (who !== "you") return null;
 
   if (/^win the game$/i.test(rest)) return [{ op: "win" }];
   if (/^proliferate$/i.test(rest)) return [{ op: "proliferate" }];
+  if ((m = rest.match(/^investigate( twice| three times)?$/i))) return [{ op: "token", n: !m[1] ? 1 : /twice/i.test(m[1]) ? 2 : 3, token: TOKENS.clue! }];
   if (/^shuffle(?: your library)?$/i.test(rest)) return [{ op: "shuffle" }];
   if (/^take an extra turn after this one$/i.test(rest)) return [{ op: "extraTurn" }];
   if ((m = rest.match(/^(scry|surveil) (\d+|x)$/i))) return [{ op: m[1]!.toLowerCase() as "scry" | "surveil", n: num(m[2]!)! }];
@@ -463,26 +537,27 @@ function pumpRefs(text: string, ctx: Ctx): Ref[] | null {
   return f?.controller ? [{ all: f }] : null;
 }
 
-function pump(subject: string, p: string, t: string, kw: string | undefined, ctx: Ctx, forEach: boolean): Effect[] | null {
-  if (forEach || (/x/i.test(p + t) && p[0] !== t[0])) return null;
+function pump(subject: string, p: string, t: string, kw: string | undefined, ctx: Ctx, per: Amount): Effect[] | null {
+  if ((per !== 1 && /x/i.test(p + t)) || (/x/i.test(p + t) && p[0] !== t[0])) return null;
   const keywords = kw ? parseKeywordList(kw) : [];
   if (!keywords) return null;
   const refs = pumpRefs(subject, ctx);
   if (!refs) return null;
   const negative = p.startsWith("-") && t.startsWith("-");
-  const val = (v: string): Amount => (/x/i.test(v) ? "X" : negative ? Math.abs(Number(v)) : Number(v));
+  const val = (v: string): Amount => (/x/i.test(v) ? "X" : Number(v) === 0 ? 0 : scale(per, negative ? Math.abs(Number(v)) : Number(v)));
   return refs.map((what) => ({ op: "pump", what, power: val(p), toughness: val(t), keywords, ...(negative ? { negative } : {}) }));
 }
 
 function parseSentence(sentence: string, ctx: Ctx): Effect[] | null {
   const s = sentence.trim().replace(/\.$/, "").replace(/^then /i, "");
   if (!s) return [];
-  const save = { targets: ctx.targets.length, it: ctx.it, who: ctx.who, made: ctx.made ?? false };
+  const save = { targets: ctx.targets.length, it: ctx.it, who: ctx.who, made: ctx.made ?? false, them: ctx.them };
   const restore = () => {
     ctx.targets.length = save.targets;
     ctx.it = save.it;
     ctx.who = save.who;
     ctx.made = save.made;
+    ctx.them = save.them;
   };
 
   // "..., where X is <amount>": parse with X, then fill it in.
@@ -528,6 +603,18 @@ function parseSentence(sentence: string, ctx: Ctx): Effect[] | null {
     restore();
     return null;
   }
+  const conditional = (cond: Condition | null, rest: string): Effect[] | null => {
+    const inner = cond && !/instead/i.test(s) ? parseSentence(rest, ctx) : null;
+    if (inner && cond) return [{ op: "if", cond, then: inner }];
+    restore();
+    return null;
+  };
+  if ((m = s.match(/^if you have (\d+) or more life, (.+)$/i))) return conditional({ lifeMin: Number(m[1]) }, m[2]!);
+  if ((m = s.match(/^if an opponent controls more (lands|creatures|artifacts|enchantments) than you, (.+)$/i))) {
+    const f = parseFilter(m[1]!);
+    return conditional(f ? { opponentMore: f } : null, m[2]!);
+  }
+  if ((m = s.match(/^if it had counters on it, (.+)$/i))) return conditional(ctx.it === "event" ? { eventHadCounters: true } : null, m[1]!);
   // Anything conditional, delayed or replacing that was not matched above is manual.
   if (/\b(instead|if|unless|would|next|until your|for as long as|choose|rather than|except|whenever|when|at the beginning)\b/i.test(s)) return null;
 
@@ -614,6 +701,8 @@ export function parseEffects(text: string, it: Ref | null = null, isSpell = fals
     if (e.some((x) => x.op === "token")) ctx.made = true;
     out.push(...e);
   }
+  // Only known while the card itself is entering.
+  if (JSON.stringify(out).includes('"manaSpent"')) return manual;
   return out.length ? { targets: ctx.targets, effects: out } : manual;
 }
 
@@ -681,7 +770,49 @@ export function parseCost(text: string): CostSpec {
 
 // ---------------------------------------------------------------- triggers
 
-function parseTriggerCondition(cond: string): Pick<TriggeredAbility, "event" | "subject" | "filter" | "batch">[] | null {
+type Trigger = Pick<TriggeredAbility, "event" | "subject" | "filter" | "batch" | "from" | "owner" | "alt">;
+
+/** "Whenever A, or B, or C", "When ~ enters or is put into a graveyard ...": every part has to be understood. */
+function parseTriggerCondition(cond: string): Trigger[] | null {
+  const whole = parseOneCondition(cond);
+  if (whole) return whole;
+  if (!/^when(ever)? /i.test(cond)) return null;
+  for (const hit of cond.matchAll(/,? or (?:when(?:ever)? )?|,? and when(?:ever)? /gi)) {
+    const left = parseTriggerCondition(cond.slice(0, hit.index));
+    if (!left) continue;
+    const rest = cond.slice(hit.index + hit[0].length);
+    // The second part may share the first one's subject: "~ enters or [~] leaves the battlefield".
+    const subject = cond.slice(0, hit.index).match(/^when(?:ever)? (.+?) (?:enters?|dies?|attacks?|leaves?|is|are|deals?)\b/i)?.[1];
+    const right = parseTriggerCondition(`Whenever ${rest}`) ?? (subject ? parseTriggerCondition(`Whenever ${subject} ${rest}`) : null);
+    if (right) return [...left, ...right].map((t) => ({ ...t, alt: true }));
+  }
+  return null;
+}
+
+/** Cards going to or leaving a graveyard, other than plain dying. */
+function parseGraveyardCondition(body: string): Trigger[] | null {
+  const into = body.match(/^(.+?) (?:is|are) put into (a|your|an opponent's) graveyard from (the battlefield|anywhere|your library|anywhere other than the battlefield)$/i);
+  const out = into ? null : body.match(/^(.+?) leaves? your graveyard$/i);
+  const subj = (into ?? out)?.[1];
+  if (!subj) return null;
+  const plural = /^one or more /i.test(subj);
+  if (/^.+? are put |^.+? leave your/i.test(body) && !plural) return null;
+  const where = into?.[3]!.toLowerCase();
+  const whose = into ? into[2]!.toLowerCase() : "your";
+  const base = {
+    event: (out ? "leavesGraveyard" : where === "the battlefield" ? "dies" : "toGraveyard") as TriggerEvent,
+    ...(where === "your library" ? { from: "library" as const } : where === "anywhere other than the battlefield" ? { from: "notBattlefield" as const } : {}),
+    ...(whose === "your" ? { owner: "you" as const } : whose === "a" ? {} : { owner: "opponent" as const }),
+    ...(plural ? { batch: true } : {}),
+  };
+  if (subj === "~") return [{ ...base, subject: "self" }];
+  const filter = parseFilter(subj.replace(/^(?:a|an|one or more) /i, ""));
+  if (!filter) return null;
+  // Tokens are not cards.
+  return [{ ...base, subject: "match", filter: /\bcards?\b/i.test(subj) ? { ...filter, token: false } : filter }];
+}
+
+function parseOneCondition(cond: string): Trigger[] | null {
   const c = cond.trim();
   const steps: [RegExp, TriggerEvent][] = [
     [/^at the beginning of (?:your|each) upkeep$/i, "upkeep"],
@@ -699,7 +830,13 @@ function parseTriggerCondition(cond: string): Pick<TriggeredAbility, "event" | "
   if (/^you attack$/i.test(body)) return [{ event: "youAttack", subject: "any" }];
   if (/^you discard a card$/i.test(body)) return [{ event: "discard", subject: "any" }];
   if (/^you cast this spell$/i.test(body) || /^you cast ~$/i.test(body)) return [{ event: "cast", subject: "self" }];
-  let m = body.match(/^you cast (?:or copy )?(?:a|an) (.+)$/i);
+  let m = body.match(/^(?:you put one or more \+1\/\+1 counters on|one or more \+1\/\+1 counters are put on) (.+)$/i);
+  if (m) {
+    if (m[1] === "~") return [{ event: "plusCounters", subject: "self", batch: true }];
+    const filter = parseFilter(m[1]!.replace(/^another /i, "other ").replace(/^(?:a|an) /i, ""));
+    return filter ? [{ event: "plusCounters", subject: "match", filter, batch: true }] : null;
+  }
+  m = body.match(/^you cast (?:or copy )?(?:a|an) (.+)$/i);
   if (m) {
     const filter = parseFilter(m[1]!);
     return filter && /spell/i.test(m[1]!) ? [{ event: "cast", subject: "match", filter }] : null;
@@ -733,15 +870,33 @@ function parseTriggerCondition(cond: string): Pick<TriggeredAbility, "event" | "
     const make = (p: Pick<TriggeredAbility, "subject" | "filter">) => events.map((event) => ({ event, ...p, ...(plural ? { batch: true } : {}) }));
     if (/^(?:equipped|enchanted) creature$/i.test(subj)) return make({ subject: "attached" });
     if (subj === "~") return make({ subject: "self" });
+    if (/^the creature put onto the battlefield with ~$/i.test(subj)) return make({ subject: "linked" });
+    if (/^your commander$/i.test(subj)) return make({ subject: "match", filter: { commander: true, controller: "you" } });
     const self = subj.match(/^~ or (another .+)$/i);
     const filter = parseFilter((self ? self[1]! : subj).replace(/^(?:a|an|one or more) /i, ""));
     if (!filter) return null;
     return make({ subject: self ? "selfOr" : "match", filter });
   }
-  return null;
+  return parseGraveyardCondition(body);
+}
+
+/**
+ * Animate Dead, Dance of the Dead, Necromancy: "When ~ enters, if it's on the battlefield, it loses/becomes ... Return that creature card
+ * to the battlefield under your control and attach ~ to it. When ~ leaves the battlefield, that creature's controller sacrifices it."
+ */
+function parseReanimator(line: string): TriggeredAbility[] | null {
+  const m = line.match(/^(when ~ enters, if it's on the battlefield, it (?:loses "enchant creature card in a graveyard" and gains|becomes an aura with) "enchant creature put onto the battlefield with ~\.?"\.? (?:return|put) (?:enchanted creature card|(target creature card from a graveyard)) (?:to|onto) the battlefield( tapped)? under your control and attach ~ to it\.) (when ~ leaves the battlefield, that creature's controller sacrifices it\.)$/i);
+  if (!m) return null;
+  const targets: TargetSpec[] = m[2] ? [{ text: "target creature card in a graveyard", kind: "graveyard", filter: { types: ["creature"] } }] : [];
+  return [
+    { text: m[1]!, event: "enters", subject: "self", targets, effects: [{ op: "returnToBattlefield", what: m[2] ? { target: 0 } : "attached", ...(m[3] ? { tapped: true } : {}), attach: true, link: true }] },
+    { text: m[4]!, event: "leaves", subject: "self", targets: [], effects: [{ op: "sacrifice", what: "linked", byController: true }] },
+  ];
 }
 
 function parseTriggered(line: string): TriggeredAbility[] | null {
+  const reanimator = parseReanimator(line);
+  if (reanimator) return reanimator;
   // The condition ends at the first comma that leaves a condition we understand ("a Goblin, ..." never does).
   const oncePerTurn = / (?:This ability triggers only once each turn|Do this only once each turn)\.$/i.test(line);
   const text = line.replace(/ (?:This ability triggers only once each turn|Do this only once each turn)\.$/i, "");
@@ -749,13 +904,17 @@ function parseTriggered(line: string): TriggeredAbility[] | null {
     const conds = parseTriggerCondition(text.slice(0, hit.index));
     if (!conds) continue;
     const body = text.slice(hit.index + 2);
+    if (/^(?:or|and when(?:ever)?) /i.test(body)) continue; // the condition goes on: "A, or B, ..."
     return conds.map((c) => {
-      const it: Ref | null = c.subject === "self" ? "self" : c.subject === "any" ? "self" : "event";
+      // "One or more ...": only one of the cards is remembered, so "them" would be wrong.
+      const it: Ref | null = c.batch && c.event !== "plusCounters" ? null : c.subject === "self" ? "self" : c.subject === "any" ? "self" : "event";
       let parsed = parseBody(body, it);
       // Only a card's own cast and enter triggers know an X (the one paid for it). Paying {X} later isn't supported.
       const json = JSON.stringify(parsed);
       const ownX = c.subject === "self" && (c.event === "enters" || c.event === "cast");
-      if ((json.includes(':"X"') && !ownX) || /"mana":"[^"]*\{X\}/.test(json)) parsed = { targets: [], effects: [{ op: "manual", text: body }] };
+      // Only cards on the battlefield (and a card watching its own death) see events, so abilities that work from the graveyard are manual.
+      const fromGraveyard = /~ from your graveyard|~ is in your graveyard/i.test(body) && !(c.subject === "self" && (c.event === "dies" || c.event === "toGraveyard"));
+      if ((json.includes(':"X"') && !ownX) || /"mana":"[^"]*\{X\}/.test(json) || fromGraveyard) parsed = { targets: [], effects: [{ op: "manual", text: body }] };
       return { text: line, ...c, ...(oncePerTurn ? { oncePerTurn } : {}), ...parsed };
     });
   }
@@ -795,8 +954,32 @@ function parseStatic(line: string, out: FaceScript): boolean {
     out.entersTapped = { unlessLife: Number(m[1]) };
     return true;
   }
-  if ((m = s.match(new RegExp(`^~ enters with ${N} (\\+1/\\+1|-1/-1|[a-z]+) counters? on it$`, "i")))) {
-    (out.entersCounters ??= []).push({ kind: m[2]!.toLowerCase(), n: num(m[1]!)! });
+  if ((m = s.match(new RegExp(`^(if ~ was kicked, it|~) enters (?:the battlefield )?with (twice )?(?:${N}|a number of) (?:additional )?(\\+1/\\+1|-1/-1|[a-z]+) counters? on (?:it|him|her|~)(?: for each (.+)|, where x is (.+)| equal to (.+))?$`, "i")))) {
+    const ctx: Ctx = { targets: [], it: null, who: null, isSpell: false };
+    const given = m[3] ? num(m[3]) : null;
+    let n: Amount | null = null;
+    if (m[7]) n = m[3] ? null : parseAmount(m[7], ctx);
+    else if (given === null) n = null;
+    else if (m[5]) {
+      const each = countOf(m[5]);
+      n = each === null || typeof given !== "number" ? null : scale(each, given);
+    } else if (m[6]) n = given === "X" ? parseAmount(m[6], ctx) : null;
+    else n = given;
+    if (n !== null && m[2]) n = scale(n, 2);
+    // Only its own X and mana are known besides the steady amounts.
+    const known = (a: Amount): boolean => a === "X" || (typeof a === "object" && "manaSpent" in a) || (typeof a === "object" && "sum" in a ? a.sum.every(known) : isSteady(a));
+    if (n === null || !known(n)) return false;
+    (out.entersCounters ??= []).push({ kind: m[4]!.toLowerCase(), n, ...(/^if/i.test(m[1]!) ? { kicked: true } : {}) });
+    return true;
+  }
+  if ((m = s.match(/^~'s (power and toughness are each|power is|toughness is) equal to (.+?)(?: and its toughness is equal to that number plus (\d+))?$/i))) {
+    const n = parseAmount(m[2]!, { targets: [], it: null, who: null, isSpell: false });
+    if (n === null || !isSteady(n)) return false;
+    const both = /and/i.test(m[1]!);
+    if (m[3] && !/^power is/i.test(m[1]!)) return false;
+    out.statics.push({
+      kind: "setPT", ...(/^power/i.test(m[1]!) ? { power: n } : {}), ...(both || /^toughness/i.test(m[1]!) ? { toughness: n } : m[3] ? { toughness: { sum: [n, Number(m[3])] } } : {}), text: line,
+    });
     return true;
   }
   if ((m = s.match(/^as ~ enters, you may reveal an? (.+?) card from your hand\. If you don't, ~ enters tapped$/i))) {
@@ -805,8 +988,26 @@ function parseStatic(line: string, out: FaceScript): boolean {
     out.entersTapped = { unlessHand: f };
     return true;
   }
+  if ((m = s.match(new RegExp(`^each other (.+?) enters with ${N} additional (\\+1/\\+1) counters? on it(?: for each (.+?) you already control)?$`, "i")))) {
+    const f = parseFilter(m[1]!);
+    const n = num(m[2]!);
+    if (!f || f.controller !== "you" || typeof n !== "number") return false;
+    let amt: Amount = n;
+    if (m[4]) {
+      const per = parseFilter(m[4] + " you control");
+      if (!per) return false;
+      amt = { count: per, zone: "battlefield", ...(n === 1 ? {} : { times: n }) };
+    }
+    out.statics.push({ kind: "othersEnterWith", affects: { ...f, other: true }, counter: m[3]!.toLowerCase(), n: amt, text: line });
+    return true;
+  }
   if (/^as ~ enters, choose a creature type$/i.test(s)) {
     out.chooseType = true;
+    return true;
+  }
+  if ((m = s.match(/^enchanted (?:creature|artifact|land|permanent)(?: (gets? [+-]\d+\/[+-]\d+) and)? doesn't untap during its controller's untap step$/i))) {
+    if (m[1] && !parseStatic(`Enchanted creature ${m[1]}.`, out)) return false;
+    out.statics.push({ kind: "noUntap", affects: "attached", text: line });
     return true;
   }
   if (/^~ doesn't untap during your untap step$/i.test(s)) {
@@ -869,12 +1070,21 @@ function parseStatic(line: string, out: FaceScript): boolean {
     let power: Amount = Number(m[2]);
     let toughness: Amount = Number(m[3]);
     if (m[4]) {
-      const c = countOf(m[4]);
-      if (!c || typeof c !== "object" || !("count" in c)) return false;
-      power = { ...c, times: power };
-      toughness = { ...c, times: toughness };
+      const c = countOf(a === "self" ? m[4].replace(/ (on|to) it$/i, " $1 ~") : m[4]);
+      if (c === null || !isSteady(c)) return false;
+      power = power === 0 ? 0 : scale(c, power);
+      toughness = toughness === 0 ? 0 : scale(c, toughness);
     }
     out.statics.push({ kind: "pump", affects: a, power, toughness, keywords, text: line });
+    return true;
+  }
+  if ((m = s.match(/^(.+?) gets? ([+-])(X|0)\/([+-])(X|0)(?: and (?:has|have) ([a-z, ]+))?, where X is (.+)$/i)) && !/until/i.test(s)) {
+    const a = affects(m[1]!);
+    const keywords = m[6] ? parseKeywordList(m[6]) : [];
+    const n = parseAmount(a === "self" ? m[7]!.replace(/ (on|to) it$/i, " $1 ~") : m[7]!, { targets: [], it: null, who: null, isSpell: false });
+    if (!a || !keywords || n === null || !isSteady(n)) return false;
+    const val = (sign: string, v: string): Amount => (v === "0" ? 0 : scale(n, sign === "-" ? -1 : 1));
+    out.statics.push({ kind: "pump", affects: a, power: val(m[2]!, m[3]!), toughness: val(m[4]!, m[5]!), keywords, text: line });
     return true;
   }
   if ((m = s.match(/^(.+?) (?:has|have) ([a-z, ]+)$/i))) {
@@ -932,10 +1142,35 @@ function parseKeywordLine(line: string, out: FaceScript): boolean {
     return true;
   }
   if ((m = s.match(/^enchant (.+)$/i))) {
-    if (/^(player|opponent)$/i.test(m[1]!)) return false;
-    const filter = parseFilter(m[1]!);
+    if (/^(player|opponent)$/i.test(m[1]!)) {
+      out.enchant = { text: `target ${m[1]}`, kind: m[1]!.toLowerCase() as "player" | "opponent" };
+      return true;
+    }
+    const dead = m[1]!.match(/^(.+ card) in a graveyard$/i);
+    const filter = parseFilter(dead ? dead[1]! : m[1]!);
+    if (dead && filter) {
+      out.enchant = { text: `target ${m[1]}`, kind: "graveyard", filter };
+      return true;
+    }
     if (!filter) return false;
     out.enchant = { text: `target ${m[1]}`, kind: "permanent", filter };
+    return true;
+  }
+  if ((m = s.match(/^(modular|graft|vanishing|fading) (\d+)$/i))) {
+    const word = m[1]!.toLowerCase();
+    (out.entersCounters ??= []).push({ kind: word === "vanishing" ? "time" : word === "fading" ? "fade" : "+1/+1", n: Number(m[2]) });
+    if (word === "modular") {
+      out.triggered.push({
+        text: "Modular: when this creature dies, you may put its +1/+1 counters on target artifact creature.", event: "dies", subject: "self",
+        targets: [{ text: "target artifact creature", kind: "permanent", filter: { types: ["artifact"], anyOf: [{ types: ["creature"] }] } }],
+        effects: [{ op: "may", text: "put its +1/+1 counters on target artifact creature", effects: [{ op: "counter", what: { target: 0 }, kind: "+1/+1", n: { counters: "+1/+1", of: "self" } }] }],
+      });
+    } else out.manual.push(line); // the counters are there; what happens to them later is by hand
+    return true;
+  }
+  if (/^ravenous$/i.test(s)) {
+    (out.entersCounters ??= []).push({ kind: "+1/+1", n: "X" });
+    out.triggered.push({ text: "Ravenous: if X is 5 or more, draw a card when this creature enters.", event: "enters", subject: "self", targets: [], effects: [{ op: "if", cond: { amount: 5, atMost: "X" }, then: [{ op: "draw", who: "you", n: 1 }] }] });
     return true;
   }
   if (/^storm$/i.test(s)) {
@@ -1098,7 +1333,46 @@ export function parseFace(def: CardDef, faceIndex: number): FaceScript {
     } else out.spell = { targets: [], effects: [{ op: "manual", text: body }] };
     if (!spellLines.length) out.spell = { targets: [], effects: [] };
   }
+  linkUp(out);
   return out;
+}
+
+/** Every effect in a list, including those inside "may", "if" and "choose". */
+function allEffects(list: Effect[]): Effect[] {
+  return list.flatMap((e) => [e, ...("effects" in e ? allEffects(e.effects) : []), ...("then" in e ? allEffects(e.then) : []), ...("else" in e && e.else ? allEffects(e.else) : [])]);
+}
+
+/**
+ * "The exiled card" means the card another ability of this permanent exiled. That is only certain when exactly one ability
+ * could have done it and none of the manual parts exile anything; otherwise the abilities that say it become manual.
+ */
+function linkUp(out: FaceScript) {
+  const abilities = [...out.triggered, ...out.activated];
+  const uses = (x: { effects: Effect[]; modes?: ModeChoice }) => JSON.stringify([x.effects, x.modes]).includes('"linked"');
+  const users = new Set<{ effects: Effect[]; targets: TargetSpec[]; modes?: ModeChoice; text?: string }>(abilities.filter((a) => uses(a) || ("subject" in a && a.subject === "linked")));
+  if (out.spell && uses(out.spell)) out.spell = { targets: [], effects: [{ op: "manual", text: "Follow the card's text." }] };
+  if (!users.size) return;
+  const effectsOf = (a: { effects: Effect[]; modes?: ModeChoice }) => allEffects([...a.effects, ...(a.modes?.options.flatMap((o) => o.effects) ?? [])]);
+  const others = abilities.filter((a) => !users.has(a));
+  // Parsed together with its "leaves" trigger (Animate Dead), so already certain.
+  if (abilities.some((a) => effectsOf(a).some((e) => "link" in e && e.link))) return;
+  const movers = others.map((a) => effectsOf(a).filter((e) => (e.op === "exile" || e.op === "returnToBattlefield") && e.what !== "self")).filter((l) => l.length);
+  const unsure = out.manual.some((t) => /exile/i.test(t)) || others.some((a) => effectsOf(a).some((e) => e.op === "manual" && /exile/i.test(e.text)));
+  if (movers.length === 1 && !unsure) {
+    for (const e of movers[0]!) if (e.op === "exile" || e.op === "returnToBattlefield") e.link = true;
+    return;
+  }
+  for (const a of users) {
+    // Without a link such a trigger would never fire, so the whole line is left to the player.
+    if ("subject" in a && a.subject === "linked") {
+      out.triggered = out.triggered.filter((t) => t !== a);
+      out.manual.push(a.text!);
+    } else {
+      a.targets = [];
+      delete a.modes;
+      a.effects = [{ op: "manual", text: a.text! }];
+    }
+  }
 }
 
 // ---------------------------------------------------------------- lookup

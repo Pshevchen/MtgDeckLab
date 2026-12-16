@@ -42,6 +42,23 @@ export const BUILTIN: Record<string, Partial<FaceScript>> = {
     manual: [],
   },
 
+  // Commanders.
+  "Meren of Clan Nel Toth": {
+    triggered: [
+      { text: "Whenever another creature you control dies, you get an experience counter.", event: "dies", subject: "match", filter: { types: ["creature"], controller: "you", other: true }, targets: [], effects: [{ op: "playerCounter", who: "you", kind: "experience", n: 1 }] },
+      {
+        text: "At the beginning of your end step, choose target creature card in your graveyard. If that card's mana value is less than or equal to the number of experience counters you have, return it to the battlefield. Otherwise, put it into your hand.",
+        event: "end", subject: "any",
+        targets: [{ text: "target creature card in your graveyard", kind: "graveyard", filter: { types: ["creature"], controller: "you" } }],
+        effects: [{
+          op: "if", cond: { amount: { stat: "cmc", of: { target: 0 } }, atMost: { playerCounters: "experience" } },
+          then: [{ op: "returnToBattlefield", what: { target: 0 } }], else: [{ op: "bounce", what: { target: 0 } }],
+        }],
+      },
+    ],
+    manual: [],
+  },
+
   // Mana. Dummy opponents are assumed to have lands of every colour.
   "Exotic Orchard": {
     activated: [{ text: "{T}: Add one mana of any color that a land an opponent controls could produce. (Dummy opponents: assumed to be any color.)", cost: { mana: "", tap: true }, zone: "battlefield", targets: [], effects: [{ op: "addMana", options: any }], isMana: true }],

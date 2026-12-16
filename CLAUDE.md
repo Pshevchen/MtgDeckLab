@@ -31,6 +31,14 @@ The server runs `.ts` directly with Node's type stripping: imports need `.ts` ex
 
 - "X" in a parsed effect is only filled in for spells, activated abilities, and a card's own cast/enters triggers. Anything else must say what X is or be `manual`.
 - After a `token` effect, "it"/"they" means the new tokens (`chosen`), not the source.
+- `settle` resolves triggered abilities on its own unless `state.autoResolve === false`. Engine tests that need to answer a trigger turn it off first.
+- Anything that adds +1/+1 counters to a permanent must call `countersPut`, so "whenever +1/+1 counters are put on" triggers fire.
+- `card.attachedTo` can be a permanent, a player (Curses) or a graveyard card (Animate Dead before its trigger). Use `onPermanent` when only the first will do. An Aura that enters without being cast gets `askHost`; one whose "enchant" line isn't understood gets `loose`, so it isn't put into the graveyard.
+- "The exiled card" and "that creature" across two abilities use the `"linked"` ref. `linkUp` in the parser only allows it when exactly one ability can have made the link. `holds` is for "until ~ leaves the battlefield". Both are forgotten when the card changes zones.
+- Amounts that don't depend on targets are worked out in one place, `evalAmount` (chars.ts). Add new kinds there, in `Amount`, the zod schema and `countOf`/`parseAmount`. Static abilities may only use `isSteady` ones.
+- A 0/0 or `*` creature whose size isn't understood gets `unsized` and a by-hand prompt; it must never die from a size the app doesn't know.
+- A trigger with several conditions becomes one entry per condition, marked `alt` so one event can't trigger it twice. `dies` is battlefield to graveyard; `toGraveyard` fires for every zone, dying included, and is narrowed by `from` and `owner`.
+- When fixing a card, look in `data/mdl.sqlite` for everything that works the same way and fix the mechanic, not the card.
 - **The parser never guesses.** A sentence is fully understood or the ability becomes `manual`. After changing it, read a sample of real cards' output, not just the coverage number.
 - **Claude's tools never write to decks, games, scenarios or scripts.** They create proposals; only `ProposalStore.apply`, from the user's click, changes things, and it rejects stale revisions. A server test enforces this.
 - Decks and games carry a `rev`; writes send the revision they were based on.

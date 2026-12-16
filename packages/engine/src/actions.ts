@@ -94,6 +94,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("roll"), sides: z.number().int().min(2).max(1000) }),
   z.object({ type: z.literal("reorder"), id, before: id.nullable() }),
   z.object({ type: z.literal("setMode"), mode: z.enum(["rules", "tabletop"]) }),
+  z.object({ type: z.literal("autoResolve"), on: z.boolean() }).describe("Whether triggered abilities resolve by themselves."),
   z.object({ type: z.literal("renamePlayer"), player: playerId, name: z.string().min(1).max(40) }),
 ]);
 

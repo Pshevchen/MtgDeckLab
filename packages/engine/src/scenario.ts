@@ -5,6 +5,7 @@ import { z } from "zod";
 import { emptyPool } from "./mana.ts";
 import { makeRng } from "./rng.ts";
 import { draw, log, makeCard, moveCard } from "./rules/core.ts";
+import { scriptOf } from "./rules/chars.ts";
 import { settle } from "./rules/resolve.ts";
 import type { CardDef, FaceScript, GameMode, GameState, Player } from "./types.ts";
 import { MANA_TYPES, RuleError, YOU } from "./types.ts";
@@ -133,6 +134,11 @@ function stage(s: GameState, pile: string[], sc: Scenario) {
     s.cards[id]!.zone = "command"; // a neutral origin, so moving in applies loyalty and similar counters
     moveCard(s, id, "battlefield", { tapped: false });
     s.cards[id]!.sick = false;
+    // Staged cards are past their enter triggers, so Animate Dead has nothing left to bring back: attach it by hand.
+    if (scriptOf(s, s.cards[id]!).enchant?.kind === "graveyard" && s.cards[id]!.askHost) {
+      delete s.cards[id]!.askHost;
+      s.cards[id]!.loose = true;
+    }
   }
   for (const id of graveyard) moveCard(s, id, "graveyard");
   for (const id of exile) moveCard(s, id, "exile");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { chars, playOptions, poolTotal } from "../src/index.ts";
-import { board, def, Table } from "./helpers.ts";
+import { board, checkConsistent, def, Table } from "./helpers.ts";
 
 describe("mana and casting", () => {
   it("pays automatically and keeps flexible lands for later", () => {
@@ -141,7 +141,7 @@ describe("the stack and targets", () => {
     const t = new Table(board({ hand: ["Sol Ring", "Arcane Signet", "Grapeshot"], battlefield: ["Mountain", "Mountain", "Mountain", "Mountain", "Mountain"] }));
     t.cast("Sol Ring").resolve();
     t.cast("Arcane Signet").resolve();
-    t.cast("Grapeshot").targets("p1").resolve(); // storm trigger
+    t.cast("Grapeshot").targets("p1"); // the storm trigger resolves by itself
     expect(t.s.stack).toHaveLength(3);
     t.resolve().resolve().resolve();
     expect(t.opp.life).toBe(17);
@@ -198,8 +198,7 @@ describe("state-based actions", () => {
     t.cast("Rancor").targets(bears).resolve();
     expect(chars(t.s, t.s.cards[bears]!)).toMatchObject({ power: 4, toughness: 2 });
     t.cast("Lightning Bolt").targets(bears).resolve();
-    expect(t.count("Rancor", "graveyard")).toBe(1);
-    t.resolve(); // Rancor's own trigger
+    // Rancor's own trigger has already resolved.
     expect(t.count("Rancor", "hand")).toBe(1);
   });
 
@@ -291,12 +290,22 @@ describe("tokens", () => {
 
   it("Ovika makes hasty Goblins equal to the spell's mana value", () => {
     const t = new Table(board({ hand: ["Divination", "Grizzly Bears"], battlefield: ["Ovika, Enigma Goliath", "Island", "Island", "Island", "Forest", "Forest"] }));
-    t.cast("Divination").resolve();
+    t.cast("Divination");
     expect(t.s.pending).toBeNull();
+    expect(t.s.stack.map((i) => i.name)).toEqual(["Divination"]);
     expect(goblins(t)).toHaveLength(3);
     expect(goblins(t).every((c) => chars(t.s, c).keywords.includes("haste") && chars(t.s, c).power === 1)).toBe(true);
     expect(t.s.cards[t.find("Ovika, Enigma Goliath")]!.mods).toHaveLength(0);
     t.resolve().cast("Grizzly Bears").resolve();
+    expect(goblins(t)).toHaveLength(3);
+  });
+
+  it("with auto-resolve off, Ovika's trigger waits on the stack", () => {
+    const t = new Table(board({ hand: ["Divination"], battlefield: ["Ovika, Enigma Goliath", "Island", "Island", "Island"] }));
+    t.do({ type: "autoResolve", on: false }).cast("Divination");
+    expect(t.s.stack.map((i) => i.kind)).toEqual(["spell", "triggered"]);
+    expect(goblins(t)).toHaveLength(0);
+    t.resolve();
     expect(goblins(t)).toHaveLength(3);
   });
 
@@ -335,6 +344,47 @@ describe("tokens", () => {
     if (t.s.pending?.kind === "commander") t.yes(false);
     t.resolve();
     expect(chars(t.s, goblins(t)[0]!).power).toBe(n);
+  });
+});
+
+describe("enter and counter triggers", () => {
+  const counters = (t: Table, id: string) => t.s.cards[id]!.counters["+1/+1"] ?? 0;
+
+  it("Giada gives each other Angel a counter for each Angel already there", () => {
+    const t = new Table(board({ hand: ["Serra Angel", "Grizzly Bears"], battlefield: ["Giada, Font of Hope", "Serra Angel", ...Array<string>(7).fill("Plains")] }));
+    const before = new Set(t.s.battlefield);
+    t.cast("Serra Angel").resolve();
+    const angel = t.s.battlefield.find((id) => !before.has(id))!;
+    expect(counters(t, angel)).toBe(2);
+    expect(counters(t, t.find("Giada, Font of Hope"))).toBe(0);
+    t.do({ type: "move", ids: [t.find("Grizzly Bears")], to: "battlefield" }, true);
+    expect(counters(t, t.find("Grizzly Bears"))).toBe(0);
+  });
+
+  it("Lyra puts counters on Angels when you gain life, and Exemplar draws once a turn", () => {
+    const t = new Table(board({ battlefield: ["Lyra, Archangel of Dawn", "Exemplar of Light"] }));
+    const hand = t.me.zones.hand.length;
+    t.do({ type: "life", player: "p0", delta: 2 });
+    expect(counters(t, t.find("Lyra, Archangel of Dawn"))).toBe(1);
+    expect(counters(t, t.find("Exemplar of Light"))).toBe(2);
+    expect(t.me.zones.hand).toHaveLength(hand + 1);
+    t.do({ type: "life", player: "p0", delta: 2 });
+    expect(t.me.zones.hand).toHaveLength(hand + 1);
+  });
+
+  it("Angelic Sleuth investigates only for permanents that had counters", () => {
+    const t = new Table(board({ battlefield: ["Angelic Sleuth", "Grizzly Bears", "Serra Angel"] }));
+    t.do({ type: "move", ids: [t.find("Grizzly Bears")], to: "graveyard" }, true);
+    expect(t.count("Clue", "battlefield")).toBe(0);
+    t.do({ type: "counter", id: t.find("Serra Angel"), kind: "+1/+1", delta: 1 });
+    t.do({ type: "move", ids: [t.find("Serra Angel")], to: "graveyard" }, true);
+    expect(t.count("Clue", "battlefield")).toBe(1);
+  });
+
+  it("Felidar Sovereign wins at 40 life", () => {
+    const t = new Table(board({ battlefield: ["Felidar Sovereign"] }));
+    t.do({ type: "life", player: "p0", delta: 20 }).do({ type: "nextTurn" });
+    expect(t.s.result).toMatch(/win/i);
   });
 });
 
@@ -436,9 +486,310 @@ describe("commander", () => {
   });
 });
 
+describe("experience counters", () => {
+  const xp = (t: Table) => t.me.counters["experience"] ?? 0;
+
+  it("Meren counts your other creatures dying, however they die", () => {
+    const t = new Table(board({ battlefield: ["Meren of Clan Nel Toth", "Sakura-Tribe Elder", "Grizzly Bears", "Swamp", "Swamp", "Swamp"], hand: ["Murder"] }));
+    t.do({ type: "activate", id: t.find("Sakura-Tribe Elder"), ability: 0 });
+    expect(xp(t)).toBe(1);
+    expect(t.s.pending).toBeNull(); // nothing to do by hand
+    t.resolve().pick(t.find("Plains", "library"));
+    t.cast("Murder").targets(t.find("Grizzly Bears")).resolve();
+    expect(xp(t)).toBe(2);
+    const enemy = t.enemy("Grizzly Bears");
+    t.do({ type: "counter", id: enemy, kind: "-1/-1", delta: 2 });
+    expect(t.s.cards[enemy]!.zone).toBe("graveyard");
+    expect(xp(t)).toBe(2);
+  });
+
+  it("Meren's end step compares mana value with experience", () => {
+    const at = (n: number) => {
+      const t = new Table(board({ battlefield: ["Meren of Clan Nel Toth"], graveyard: ["Grizzly Bears"] }));
+      if (n) t.do({ type: "playerCounter", player: "p0", kind: "experience", delta: n });
+      for (let i = 0; i < 12 && !t.s.pending; i++) t.resolve();
+      expect(t.s.step).toBe("end");
+      return t.targets(t.find("Grizzly Bears")).s.cards[t.find("Grizzly Bears")]!.zone;
+    };
+    expect([at(0), at(1), at(2), at(3)]).toEqual(["hand", "hand", "battlefield", "battlefield"]);
+  });
+});
+
+describe("Auras and cards that remember other cards", () => {
+  const swamps = ["Swamp", "Swamp", "Swamp", "Swamp"];
+
+  it("Animate Dead brings back Sakura-Tribe Elder, stays on it, and goes when it is sacrificed", () => {
+    const t = new Table(board({ hand: ["Animate Dead"], battlefield: swamps, graveyard: ["Sakura-Tribe Elder"] }));
+    const elder = t.find("Sakura-Tribe Elder");
+    const aura = t.find("Animate Dead");
+    t.cast("Animate Dead").targets(elder).resolve();
+    expect(t.s.pending).toBeNull();
+    expect(t.s.cards[elder]).toMatchObject({ zone: "battlefield", controller: "p0" });
+    expect(t.s.cards[aura]).toMatchObject({ zone: "battlefield", attachedTo: elder });
+    expect(chars(t.s, t.s.cards[elder]!).power).toBe(0);
+    t.do({ type: "activate", id: elder, ability: 0 });
+    expect(t.s.cards[elder]!.zone).toBe("graveyard");
+    expect(t.s.cards[aura]!.zone).toBe("graveyard");
+    checkConsistent(t.s);
+  });
+
+  it("the creature is sacrificed when the Aura leaves, also one taken from an opponent", () => {
+    for (const name of ["Animate Dead", "Dance of the Dead", "Necromancy"]) {
+      const t = new Table(board({ hand: [name], battlefield: swamps }));
+      t.do({ type: "addCard", def: def("Serra Angel"), zone: "graveyard", player: "p1" });
+      const angel = t.find("Serra Angel");
+      const aura = t.find(name);
+      t.cast(name);
+      // Necromancy targets when it enters, the Auras when they are cast.
+      if (name === "Necromancy") t.resolve().targets(angel);
+      else t.targets(angel).resolve();
+      expect([name, t.s.cards[angel]!.controller, t.s.cards[angel]!.tapped, t.s.cards[aura]!.attachedTo]).toEqual([name, "p0", name === "Dance of the Dead", angel]);
+      t.do({ type: "move", ids: [aura], to: "graveyard" }, true);
+      expect([name, t.s.cards[angel]!.zone]).toEqual([name, "graveyard"]);
+      expect(t.opp.zones.graveyard).toContain(angel);
+    }
+  });
+
+  it("Necromancy goes to the graveyard when its creature does", () => {
+    const t = new Table(board({ hand: ["Necromancy"], battlefield: swamps, graveyard: ["Grizzly Bears"] }));
+    t.cast("Necromancy").resolve().targets(t.find("Grizzly Bears"));
+    t.do({ type: "move", ids: [t.find("Grizzly Bears")], to: "exile" }, true);
+    expect(t.count("Necromancy", "graveyard")).toBe(1);
+  });
+
+  it("Dance of the Dead keeps the creature tapped", () => {
+    const t = new Table(board({ hand: ["Dance of the Dead"], battlefield: swamps, graveyard: ["Grizzly Bears"] }));
+    t.cast("Dance of the Dead").targets(t.find("Grizzly Bears")).resolve().do({ type: "nextTurn" });
+    expect(t.s.cards[t.find("Grizzly Bears")]!.tapped).toBe(true);
+    expect(t.s.cards[t.find("Swamp")]!.tapped).toBe(false);
+  });
+
+  it("Curses attach to a player and stay", () => {
+    const t = new Table(board({ hand: ["Curse of Verbosity"], battlefield: ["Island", "Island", "Island"] }));
+    t.cast("Curse of Verbosity").targets("p1").resolve();
+    expect(t.s.cards[t.find("Curse of Verbosity")]).toMatchObject({ zone: "battlefield", attachedTo: "p1" });
+  });
+
+  it("an Aura that enters without being cast asks what it enchants", () => {
+    const t = new Table(board({ battlefield: ["Grizzly Bears"], graveyard: ["Rancor", "Animate Dead", "Serra Angel"] }));
+    t.do({ type: "move", ids: [t.find("Rancor")], to: "battlefield" }, true);
+    expect(t.s.pending).toMatchObject({ kind: "host", from: [t.find("Grizzly Bears")] });
+    t.pick(t.find("Grizzly Bears"));
+    expect(chars(t.s, t.s.cards[t.find("Grizzly Bears")]!).power).toBe(4);
+    t.do({ type: "move", ids: [t.find("Animate Dead")], to: "battlefield" }, true).pick(t.find("Serra Angel"));
+    expect(t.s.cards[t.find("Serra Angel")]!.zone).toBe("battlefield");
+  });
+
+  it("an Aura with nothing to enchant goes to the graveyard, one the app can't read stays", () => {
+    const t = new Table(board({ hand: ["Rancor", "Animate Library"] }));
+    t.do({ type: "move", ids: [t.find("Rancor")], to: "battlefield" }, true);
+    expect(t.count("Rancor", "hand")).toBe(1); // its own trigger returns it from the graveyard
+    t.do({ type: "move", ids: [t.find("Animate Library")], to: "battlefield" }, true);
+    expect(t.count("Animate Library", "battlefield")).toBe(1);
+  });
+
+  it("Auras placed in Tabletop mode survive the switch to Rules", () => {
+    const t = new Table(board({ mode: "tabletop", hand: ["Animate Dead", "Grizzly Bears"] }));
+    const [aura, bears] = [t.find("Animate Dead"), t.find("Grizzly Bears")];
+    t.do({ type: "move", ids: [aura, bears], to: "battlefield" }).do({ type: "setMode", mode: "rules" });
+    expect(t.s.cards[aura]!.zone).toBe("battlefield");
+    t.do({ type: "attach", id: aura, to: bears }, true).do({ type: "move", ids: [aura], to: "graveyard" }, true);
+    expect(t.s.cards[bears]!.zone).toBe("graveyard");
+  });
+
+  it("exile until it leaves, in both wordings", () => {
+    for (const name of ["Banishing Light", "Oblivion Ring"]) {
+      const t = new Table(board({ hand: [name], battlefield: ["Plains", "Plains", "Plains"] }));
+      const bears = t.enemy("Grizzly Bears");
+      t.cast(name).resolve().targets(bears);
+      expect([name, t.s.cards[bears]!.zone]).toEqual([name, "exile"]);
+      t.do({ type: "move", ids: [t.find(name)], to: "graveyard" }, true);
+      expect([name, t.s.cards[bears]!.zone, t.s.cards[bears]!.controller]).toEqual([name, "battlefield", "p1"]);
+      checkConsistent(t.s);
+    }
+  });
+
+  it("a card that moved on in the meantime is not brought back", () => {
+    const t = new Table(board({ hand: ["Banishing Light"], battlefield: ["Plains", "Plains", "Plains"] }));
+    const bears = t.enemy("Grizzly Bears");
+    t.cast("Banishing Light").resolve().targets(bears);
+    t.do({ type: "move", ids: [bears], to: "graveyard" }, true).do({ type: "move", ids: [bears], to: "exile" }, true);
+    t.do({ type: "move", ids: [t.find("Banishing Light")], to: "graveyard" }, true);
+    expect(t.s.cards[bears]!.zone).toBe("exile");
+  });
+
+  it("Diabolic Servitude returns to hand when its creature dies", () => {
+    const t = new Table(board({ hand: ["Diabolic Servitude"], battlefield: swamps, graveyard: ["Grizzly Bears"] }));
+    const bears = t.find("Grizzly Bears");
+    t.cast("Diabolic Servitude").resolve().targets(bears);
+    t.do({ type: "counter", id: bears, kind: "-1/-1", delta: 2 });
+    expect(t.s.cards[bears]!.zone).toBe("exile");
+    expect(t.count("Diabolic Servitude", "hand")).toBe(1);
+  });
+
+  it("Animate Dead and Worldgorger Dragon loop", () => {
+    const t = new Table(board({ hand: ["Animate Dead"], battlefield: ["Swamp", "Swamp"], graveyard: ["Worldgorger Dragon"] }));
+    const dragon = t.find("Worldgorger Dragon");
+    t.cast("Animate Dead").targets(dragon).resolve();
+    for (let i = 0; i < 3; i++) {
+      expect(t.s.pending).toMatchObject({ kind: "host", from: [dragon] });
+      expect(t.s.cards[t.find("Swamp")]!.zone).toBe("battlefield");
+      checkConsistent(t.s);
+      t.pick(dragon);
+    }
+  });
+});
+
+describe("triggers with several conditions, and graveyards", () => {
+  it("Syr Konrad sees deaths, mill, discard and cards leaving your graveyard, once each", () => {
+    const t = new Table(board({ battlefield: ["Syr Konrad, the Grim", "Grizzly Bears", "Swamp", "Swamp"], hand: ["Serra Angel"], top: ["Llanowar Elves", "Murder"] }));
+    const hits = () => t.opp.life;
+    let life = hits();
+    const lost = () => { const n = life - hits(); life = hits(); return n; };
+    t.do({ type: "move", ids: [t.find("Grizzly Bears")], to: "graveyard" }, true);
+    expect(lost()).toBe(1); // dying is not also "from anywhere other than the battlefield"
+    t.do({ type: "move", ids: [t.find("Serra Angel")], to: "graveyard" }, true);
+    expect(lost()).toBe(1);
+    t.do({ type: "move", ids: [t.find("Grizzly Bears")], to: "hand" }, true);
+    expect(lost()).toBe(1);
+    t.do({ type: "activate", id: t.find("Syr Konrad, the Grim"), ability: 0 }).resolve();
+    expect(t.s.cards[t.find("Llanowar Elves")]!.zone).toBe("graveyard");
+    expect(lost()).toBe(1);
+    t.do({ type: "move", ids: [t.find("Murder")], to: "graveyard" }, true);
+    expect(lost()).toBe(0); // not a creature card
+    t.do({ type: "createToken", def: { ...def("Grizzly Bears"), id: "custom:bear" } });
+    t.do({ type: "move", ids: [t.s.battlefield.at(-1)!], to: "graveyard" }, true);
+    expect(lost()).toBe(1); // a token dies, but is not a card
+    t.do({ type: "move", ids: [t.find("Syr Konrad, the Grim")], to: "graveyard" }, true);
+    expect(lost()).toBe(0); // "another creature"
+  });
+
+  it("enters or is put into a graveyard", () => {
+    const t = new Table(board({ hand: ["Ichor Wellspring"], battlefield: ["Swamp", "Swamp"] }));
+    t.cast("Ichor Wellspring").resolve();
+    expect(t.me.zones.hand).toHaveLength(1);
+    t.do({ type: "move", ids: [t.find("Ichor Wellspring")], to: "graveyard" }, true);
+    expect(t.me.zones.hand).toHaveLength(2);
+  });
+
+  it("'one or more' cards leaving together trigger once", () => {
+    const t = new Table(board({ battlefield: ["Tormod, the Desecrator"], graveyard: ["Murder", "Grizzly Bears"] }));
+    t.do({ type: "move", ids: [t.find("Murder"), t.find("Grizzly Bears")], to: "exile" }, true);
+    expect(t.count("Zombie", "battlefield")).toBe(1);
+  });
+
+  it("Narcomoeba comes in when it is milled, not when it is discarded", () => {
+    const t = new Table(board({ top: ["Narcomoeba"], hand: ["Narcomoeba"] }));
+    t.do({ type: "move", ids: [t.me.zones.hand[0]!], to: "graveyard" }, true);
+    expect(t.s.pending).toBeNull();
+    t.do({ type: "move", ids: [t.me.zones.library[0]!], to: "graveyard" }, true).yes();
+    expect(t.count("Narcomoeba", "battlefield")).toBe(1);
+  });
+
+  it("'those cards' after two targets means both", () => {
+    const t = new Table(board({ hand: ["Ghostly Flicker"], battlefield: ["Island", "Island", "Island", "Solemn Simulacrum", "Grizzly Bears"] }));
+    const [a, b] = [t.find("Solemn Simulacrum"), t.find("Grizzly Bears")];
+    t.cast("Ghostly Flicker").targets(a, b).resolve();
+    expect([t.s.cards[a]!.zone, t.s.cards[b]!.zone]).toEqual(["battlefield", "battlefield"]);
+    checkConsistent(t.s);
+  });
+});
+
+describe("creatures whose size has to be worked out", () => {
+  const size = (t: Table, name: string) => {
+    const look = chars(t.s, t.s.cards[t.find(name)]!);
+    return [look.power, look.toughness];
+  };
+  const forests = (n: number) => Array<string>(n).fill("Forest");
+
+  it("Multani counts lands you control and land cards in your graveyard", () => {
+    const t = new Table(board({ hand: ["Multani, Yavimaya's Avatar"], battlefield: forests(6), graveyard: ["Island", "Swamp", "Murder"] }));
+    t.cast("Multani, Yavimaya's Avatar").resolve();
+    expect(t.count("Multani, Yavimaya's Avatar", "battlefield")).toBe(1);
+    expect(t.s.pending).toBeNull();
+    expect(size(t, "Multani, Yavimaya's Avatar")).toEqual([8, 8]);
+    t.do({ type: "move", ids: [t.find("Forest", "battlefield"), t.find("Murder")], to: "exile" }, true);
+    expect(size(t, "Multani, Yavimaya's Avatar")).toEqual([7, 7]);
+  });
+
+  it("a size it does know can still be 0", () => {
+    const t = new Table(board({ hand: ["Multani, Yavimaya's Avatar"] }));
+    t.do({ type: "move", ids: [t.find("Multani, Yavimaya's Avatar")], to: "battlefield" }, true);
+    expect(t.count("Multani, Yavimaya's Avatar", "graveyard")).toBe(1);
+  });
+
+  it("power and toughness equal to something, in every zone", () => {
+    const t = new Table(board({ battlefield: ["Tarmogoyf", "Lumra, Bellow of the Woods", ...forests(3)], graveyard: ["Murder", "Grizzly Bears", "Island"] }));
+    expect(size(t, "Tarmogoyf")).toEqual([3, 4]);
+    expect(size(t, "Lumra, Bellow of the Woods")).toEqual([3, 3]);
+    t.do({ type: "counter", id: t.find("Tarmogoyf"), kind: "+1/+1", delta: 1 });
+    expect(size(t, "Tarmogoyf")).toEqual([4, 5]);
+  });
+
+  it("enters with a worked out number of counters, not counting itself", () => {
+    const t = new Table(board({ hand: ["Golgari Raiders", "Arcbound Worker", "Stag Beetle", "Marath, Will of the Wild"], battlefield: ["Grizzly Bears", ...forests(3)], graveyard: ["Serra Angel", "Llanowar Elves"] }));
+    const enter = (n: string) => t.do({ type: "move", ids: [t.find(n)], to: "battlefield" }, true);
+    enter("Golgari Raiders");
+    expect(size(t, "Golgari Raiders")).toEqual([2, 2]);
+    enter("Arcbound Worker");
+    expect(size(t, "Arcbound Worker")).toEqual([1, 1]);
+    enter("Stag Beetle");
+    expect(size(t, "Stag Beetle")).toEqual([3, 3]);
+  });
+
+  it("counts the mana spent to cast it, and nothing when it wasn't cast", () => {
+    const t = new Table(board({ commander: "Marath, Will of the Wild", battlefield: ["Forest", "Mountain", "Plains"] }));
+    t.do({ type: "cast", id: t.find("Marath, Will of the Wild") }).resolve();
+    expect(size(t, "Marath, Will of the Wild")).toEqual([3, 3]);
+  });
+
+  it("kicked or not", () => {
+    for (const kicked of [true, false]) {
+      const t = new Table(board({ hand: ["Ardent Soldier"], battlefield: Array<string>(4).fill("Plains") }));
+      t.cast("Ardent Soldier", { kicked }).resolve();
+      expect(size(t, "Ardent Soldier")).toEqual(kicked ? [2, 3] : [1, 2]);
+    }
+  });
+
+  it("asks instead of killing a creature whose size it can't work out", () => {
+    const t = new Table(board({ hand: ["Clone"], battlefield: [...Array<string>(4).fill("Island"), "Grizzly Bears"] }));
+    t.cast("Clone").resolve();
+    expect(t.s.pending).toMatchObject({ kind: "manual", title: "Clone" });
+    t.do({ type: "answer", answer: {} });
+    const clone = t.find("Clone");
+    expect(t.s.cards[clone]!.zone).toBe("battlefield");
+    // Once it has a size, the usual rules apply.
+    t.do({ type: "counter", id: clone, kind: "+1/+1", delta: 2 }).do({ type: "counter", id: clone, kind: "-1/-1", delta: 2 });
+    expect(t.s.cards[clone]!.zone).toBe("graveyard");
+  });
+
+  it("a 0/0 token made by hand waits for its counters", () => {
+    const t = new Table(board());
+    t.do({ type: "createToken", def: { ...def("Clone"), id: "custom:germ", name: "Germ", faces: [{ ...def("Clone").faces[0]!, name: "Germ", oracleText: "" }] } });
+    const germ = t.find("Germ");
+    t.do({ type: "counter", id: germ, kind: "+1/+1", delta: 1 }).do({ type: "counter", id: germ, kind: "+1/+1", delta: -1 });
+    expect(t.s.cards[germ]?.zone).toBeUndefined();
+  });
+
+  it("'each other creature' on an Aura leaves out the enchanted creature", () => {
+    const t = new Table(board({ battlefield: ["Grizzly Bears", "Serra Angel"], graveyard: ["Bravado"] }));
+    t.do({ type: "move", ids: [t.find("Bravado")], to: "battlefield" }, true).pick(t.find("Grizzly Bears"));
+    expect(size(t, "Grizzly Bears")).toEqual([3, 3]);
+  });
+});
+
+it("a land that gives you poison does so when tapped for mana", () => {
+  const t = new Table(board({ battlefield: ["Noxious Bayou"] }));
+  t.do({ type: "tapForMana", id: t.find("Noxious Bayou"), ability: 0 });
+  expect(t.s.pool.B).toBe(1);
+  expect(t.me.counters["poison"]).toBe(1);
+});
+
 describe("combos and manual cards", () => {
   it("Demonic Consultation + Thassa's Oracle wins", () => {
     const t = new Table(board({ hand: ["Thassa's Oracle", "Demonic Consultation"], battlefield: ["Island", "Island", "Swamp"], filler: 60 }));
+    // The combo answers Oracle's trigger, so it has to wait on the stack.
+    t.do({ type: "autoResolve", on: false });
     t.cast("Thassa's Oracle").resolve();
     expect(t.s.stack).toHaveLength(1);
     t.cast("Demonic Consultation").resolve();

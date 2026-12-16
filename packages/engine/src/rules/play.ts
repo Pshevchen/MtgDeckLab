@@ -5,7 +5,7 @@ import { parseManaCost, poolTotal, solvePayment } from "../mana.ts";
 import type { ManaCost, ManaSource, Payment } from "../mana.ts";
 import type { ActivatedAbility, Card, Condition, CostSpec, Filter, GameState, ManaType, StackItem } from "../types.ts";
 import { MANA_TYPES, RuleError, YOU } from "../types.ts";
-import { chars, commanderIdentity, countMatching, faceOf, hasKeyword, isType, matchesCard, nameOf, scriptOf, typesOf, you } from "./chars.ts";
+import { chars, commanderIdentity, countMatching, evalAmount, faceOf, hasKeyword, isType, matchesCard, nameOf, scriptOf, typesOf, you } from "./chars.ts";
 import { changeLife, discardCards, fire, log, moveCard, newId, sacrifice } from "./core.ts";
 import { legalTargets, spellItem } from "./resolve.ts";
 
@@ -50,16 +50,8 @@ function manaOptionsOf(s: GameState, c: Card, a: ActivatedAbility): ManaType[][]
   let times = 0;
   if (typeof e.n === "number") times = e.n;
   else if (typeof e.n === "object") {
-    if ("count" in e.n) times = countMatching(s, e.n.count, e.n.zone, c.controller, c.id) * (e.n.times ?? 1);
-    else if ("stat" in e.n && e.n.of === "self") times = Math.max(0, chars(s, c)[e.n.stat] ?? 0);
-    else if ("counters" in e.n) times = c.counters[e.n.counters] ?? 0;
-    else if ("devotion" in e.n) {
-      const color = e.n.devotion;
-      times = s.battlefield.reduce((n, id) => {
-        const x = s.cards[id]!;
-        return x.controller === YOU ? n + parseManaCost(faceOf(s, x).manaCost).pips.filter((p) => p.colors.includes(color)).length : n;
-      }, 0);
-    }
+    if ("stat" in e.n) times = e.n.of === "self" ? Math.max(0, chars(s, c)[e.n.stat] ?? 0) : 0;
+    else times = evalAmount(s, e.n, { you: c.controller, source: c });
   }
   return times > 0 ? options.map((o) => Array.from({ length: times }, () => o).flat()) : [];
 }
@@ -100,7 +92,10 @@ function activateMana(s: GameState, id: string, ability: number, option: number)
   for (const e of a.effects.slice(1)) {
     if (e.op === "damage" && e.to === "you" && typeof e.n === "number") changeLife(s, YOU, -e.n);
     else if (e.op === "loseLife" && e.who === "you" && typeof e.n === "number") changeLife(s, YOU, -e.n);
-    else if (e.op === "manual") log(s, `${nameOf(s, id)}: apply by hand: ${e.text}`, "warn");
+    else if (e.op === "playerCounter" && e.who === "you" && typeof e.n === "number") {
+      const { counters } = you(s);
+      counters[e.kind] = (counters[e.kind] ?? 0) + e.n;
+    } else if (e.op === "manual") log(s, `${nameOf(s, id)}: apply by hand: ${e.text}`, "warn");
   }
   if (a.cost.sacSelf) sacrifice(s, [id]);
 }
@@ -380,7 +375,7 @@ export function cast(s: GameState, o: CastInput, force: boolean) {
   if (payment) pay(s, payment);
   payPicks(s, picks, o.costIds);
   if (from === "command") c.casts++;
-  s.stack.push(spellItem(s, c, { x: o.x, kicked: o.kicked, ...(flashback ? { exileOnResolve: true } : {}) }));
+  s.stack.push(spellItem(s, c, { x: o.x, kicked: o.kicked, spent: payment ? Object.values(payment.spend).reduce((n, v) => n + v, 0) : 0, ...(flashback ? { exileOnResolve: true } : {}) }));
   s.spellsCast++;
   fire(s, "cast", { card: c, x: o.x });
 }

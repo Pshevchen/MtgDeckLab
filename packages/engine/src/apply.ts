@@ -3,8 +3,8 @@ import { actionSchema, TABLE_ACTIONS } from "./actions.ts";
 import type { Action, ActionInput } from "./actions.ts";
 import { emptyPool } from "./mana.ts";
 import { makeRng } from "./rng.ts";
-import { isPermanentCard, nameOf, player, you } from "./rules/chars.ts";
-import { changeLife, createTokens, draw, log, makeCard, moveCard, shuffleLibrary } from "./rules/core.ts";
+import { chars, isPermanentCard, nameOf, player, scriptOf, typesOf, you } from "./rules/chars.ts";
+import { changeLife, createTokens, draw, log, makeCard, moveCard, shuffleLibrary, countersPut } from "./rules/core.ts";
 import { activate, cast, playLand, tapForMana } from "./rules/play.ts";
 import { answer, arrange, endGame, resolveTop, settle } from "./rules/resolve.ts";
 import { advance, beginTurn, declareAttackers, declareBlockers, nextTurn, releaseRules, tabletopNextTurn } from "./rules/turn.ts";
@@ -150,8 +150,18 @@ function run(s: GameState, a: Action, force: boolean) {
     case "attach": {
       const c = need(s, a.id);
       if (a.to === a.id) throw new RuleError("A card can't be attached to itself.");
-      if (a.to && need(s, a.to).zone !== "battlefield") throw new RuleError("Attach to something on the battlefield.");
+      const onPlayer = s.players.some((p) => p.id === a.to);
+      if (a.to && !onPlayer && need(s, a.to).zone !== "battlefield") throw new RuleError("Attach to something on the battlefield.");
       c.attachedTo = a.to;
+      if (a.to) {
+        delete c.loose;
+        delete c.askHost;
+        // Animate Dead put in place by hand still takes its creature with it when it leaves.
+        if (!onPlayer && scriptOf(s, c).triggered.some((t) => t.effects.some((e) => e.op === "returnToBattlefield" && e.attach))) {
+          c.linked = [a.to];
+          if (!typesOf(s, c).subtypes.includes("aura")) c.aura = true;
+        }
+      }
       return log(s, a.to ? `Attached ${nameOf(s, a.id)} to ${nameOf(s, a.to)}.` : `Detached ${nameOf(s, a.id)}.`);
     }
     case "flip": {
@@ -214,13 +224,18 @@ function run(s: GameState, a: Action, force: boolean) {
       const c = need(s, a.id);
       c.counters[a.kind] = Math.max(0, (c.counters[a.kind] ?? 0) + a.delta);
       if (!c.counters[a.kind]) delete c.counters[a.kind];
+      if (a.delta > 0) countersPut(s, c, a.kind);
       return log(s, `${nameOf(s, a.id)}: ${c.counters[a.kind] ?? 0} ${a.kind}.`);
     }
     case "note":
       need(s, a.id).note = a.text;
       return;
     case "createToken":
-      createTokens(s, { ...a.def, isToken: true }, a.n, player(s, a.player).id, a.tapped);
+      // A 0/0 made by hand (Germ, Army) waits for its counters or Equipment instead of dying at once.
+      for (const id of createTokens(s, { ...a.def, isToken: true }, a.n, player(s, a.player).id, a.tapped)) {
+        const t = s.cards[id];
+        if (t && chars(s, t).toughness === 0) t.unsized = true;
+      }
       return;
     case "copy": {
       const c = need(s, a.id);
@@ -273,6 +288,14 @@ function run(s: GameState, a: Action, force: boolean) {
       if (s.mode === a.mode) return;
       if (a.mode === "tabletop") releaseRules(s);
       s.mode = a.mode;
+      // Auras left unattached in Tabletop mode stay where you put them.
+      if (a.mode === "rules") {
+        for (const id of s.battlefield) {
+          const c = s.cards[id]!;
+          delete c.askHost;
+          if (!c.attachedTo && (c.aura || typesOf(s, c).subtypes.includes("aura"))) c.loose = true;
+        }
+      }
       if (s.phase === "over") {
         s.phase = "playing";
         s.result = null;
@@ -282,6 +305,9 @@ function run(s: GameState, a: Action, force: boolean) {
     case "renamePlayer":
       player(s, a.player).name = a.name;
       return;
+    case "autoResolve":
+      s.autoResolve = a.on;
+      return log(s, a.on ? "Triggered abilities resolve by themselves." : "Triggered abilities wait on the stack until you resolve them.");
   }
 }
 

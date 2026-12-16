@@ -139,6 +139,10 @@ test("stage a combo and win with it in Rules mode", async ({ page }) => {
   await page.getByRole("dialog").getByRole("radio", { name: "Rules" }).click();
   await page.getByRole("button", { name: "Start game" }).click();
 
+  // To respond to the Oracle's own trigger, it has to wait on the stack.
+  const auto = page.getByRole("checkbox", { name: "Resolve triggers automatically" });
+  await auto.click();
+  await expect(auto).not.toBeChecked();
   await card(page, "Your hand", "Thassa's Oracle").first().click();
   await page.getByRole("button", { name: "Resolve Thassa's Oracle" }).click();
   // The Oracle's trigger is on the stack: respond with Consultation.
@@ -288,9 +292,8 @@ test("tokens and counters: automatic for Ovika, by hand when a card asks", async
   const field = "Your battlefield";
   await expect(card(page, field, "Ovika, Enigma Goliath")).toBeVisible();
 
-  // Ovika's trigger needs no help.
+  // Ovika's trigger needs no help, not even a click.
   await card(page, "Your hand", "Divination").first().click();
-  await page.getByRole("button", { name: "Resolve Ovika, Enigma Goliath" }).click();
   await expect(card(page, field, "Phyrexian Goblin")).toHaveCount(3);
   await page.getByRole("button", { name: "Resolve Divination" }).click();
 
@@ -304,6 +307,25 @@ test("tokens and counters: automatic for Ovika, by hand when a card asks", async
   await dialog.getByRole("button", { name: "Add 2" }).click();
   await expect(page.getByLabel(field).getByTitle("2 +1/+1")).toHaveCount(3);
 
+  // Counters on yourself, such as experience, use the same button.
+  await page.getByRole("button", { name: "Counters", exact: true }).click();
+  await page.getByRole("button", { name: "You: options" }).click();
+  await dialog.getByRole("button", { name: "Add 1" }).click();
+  await expect(page.getByText("1 experience", { exact: true })).toBeVisible();
+
+  // An Aura that wasn't cast asks what it enchants. A Curse goes on a player, and says whose.
+  await page.getByRole("button", { name: "You: options" }).click();
+  await page.getByRole("menuitem", { name: /Add a card from outside/ }).click();
+  await page.getByRole("combobox", { name: "Card to add" }).fill("Curse of Verbosity");
+  await page.getByRole("option", { name: "Curse of Verbosity" }).first().getByRole("button").click();
+  await page.getByRole("button", { name: "Add Curse of Verbosity" }).click();
+  const host = page.getByRole("region", { name: /choose what it enchants/ });
+  await host.getByRole("button", { name: "Opponent 1" }).click();
+  await host.getByRole("button", { name: "Confirm" }).click();
+  await expect(card(page, field, "Curse of Verbosity").getByTitle("Attached to Opponent 1")).toBeVisible();
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: `${SHOTS}/curse.png` });
+
   // Manaform Hellkite is done by hand, and its prompt offers the token.
   await page.getByRole("button", { name: "You: options" }).click();
   await page.getByRole("menuitem", { name: /Add a card from outside/ }).click();
@@ -312,10 +334,6 @@ test("tokens and counters: automatic for Ovika, by hand when a card asks", async
   await page.getByRole("button", { name: "Add Manaform Hellkite" }).click();
   await card(page, "Your hand", "Divination").first().click();
   const prompt = page.getByRole("region", { name: "Manaform Hellkite: do this by hand" });
-  for (let i = 0; i < 3 && !(await prompt.isVisible()); i++) {
-    await page.getByRole("button", { name: /^Resolve (Ovika|Manaform)/ }).click();
-    await page.waitForTimeout(300);
-  }
   await expect(prompt).toBeVisible();
   await page.waitForTimeout(1200);
   await page.screenshot({ path: `${SHOTS}/by-hand.png` });

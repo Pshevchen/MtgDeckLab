@@ -185,11 +185,37 @@ describe("card text parser", () => {
   });
 
   it("marks what it does not understand instead of guessing", () => {
-    for (const n of ["Rhystic Study", "Teferi's Protection", "Propaganda", "Meren of Clan Nel Toth"]) expect(automation(def(n)).manual.length, n).toBeGreaterThan(0);
+    for (const n of ["Rhystic Study", "Teferi's Protection", "Propaganda", "Mizzix of the Izmagnus", "Hedge Shredder"]) expect(automation(def(n)).manual.length, n).toBeGreaterThan(0);
   });
 
   it("leaves an X it can't know to the player", () => {
     for (const n of ["Rise of the Hobgoblins", "Spell Swindle"]) expect(automation(def(n)).manual.length, n).toBeGreaterThan(0);
+  });
+
+  it("reads more triggers and conditions", () => {
+    const trig = (n: string) => compileFace(def(n), 0).triggered.map((x) => [x.event, x.subject, JSON.stringify(x.effects)]);
+    expect(trig("Angel of Finality")).toEqual([["enters", "self", '[{"op":"exileGraveyard","who":{"target":0}}]']]);
+    expect(trig("Felidar Sovereign")[0]![2]).toBe('[{"op":"if","cond":{"lifeMin":40},"then":[{"op":"win"}]}]');
+    expect(trig("Knight of the White Orchid")[0]![2]).toContain('"opponentMore":{"types":["land"]}');
+    expect(trig("Angelic Sleuth")[0]![2]).toContain('"eventHadCounters":true');
+    expect(trig("Exemplar of Light")[1]!.slice(0, 2)).toEqual(["plusCounters", "self"]);
+    expect(compileFace(def("Tome of Legends"), 0).triggered.map((x) => [x.event, x.filter])).toEqual([
+      ["enters", { commander: true, controller: "you" }], ["attacks", { commander: true, controller: "you" }],
+    ]);
+    expect(compileFace(def("Giada, Font of Hope"), 0).manual).toEqual([]);
+    // Abilities that work from the graveyard never see the event, so they stay manual.
+    for (const n of ["Vivi's Persistence", "Bloodghast"]) expect(automation(def(n)).manual.length, n).toBeGreaterThan(0);
+  });
+
+  it("reads counters that go on a player", () => {
+    const daxos = compileFace(def("Daxos the Returned"), 0);
+    expect(daxos.triggered[0]).toMatchObject({ event: "cast", filter: { types: ["enchantment"] }, effects: [{ op: "playerCounter", who: "you", kind: "experience", n: 1 }] });
+    const ezuri = compileFace(def("Ezuri, Claw of Progress"), 0);
+    expect(ezuri.triggered.map((t) => t.effects)).toEqual([
+      [{ op: "playerCounter", who: "you", kind: "experience", n: 1 }],
+      [{ op: "counter", what: { target: 0 }, kind: "+1/+1", n: { playerCounters: "experience" } }],
+    ]);
+    expect(parseScript(JSON.parse(JSON.stringify(compileFace(def("Meren of Clan Nel Toth"), 0)))).triggered).toHaveLength(2);
   });
 
   it("finds the tokens a card mentions", () => {

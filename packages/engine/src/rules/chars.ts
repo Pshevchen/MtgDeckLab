@@ -1,10 +1,10 @@
 // Read-only views of a game: what a card currently is, after counters, boosts and continuous effects.
 
 import { compileFace } from "../cards/parser.ts";
-import { bindFilter, matches, parseTypeLine } from "../cards/filter.ts";
+import { bindFilter, CARD_TYPES, matches, parseTypeLine, singular } from "../cards/filter.ts";
 import type { Characteristics } from "../cards/filter.ts";
 import { parseManaCost } from "../mana.ts";
-import type { Amount, Card, CardDef, CardFace, Color, FaceScript, Filter, GameState, Player } from "../types.ts";
+import type { Amount, Card, CardDef, CardFace, Color, CountZone, FaceScript, Filter, GameState, Player } from "../types.ts";
 import { YOU } from "../types.ts";
 
 const FACE_DOWN: CardFace = { name: "Face-down card", manaCost: "", typeLine: "Creature", oracleText: "", power: "2", toughness: "2", colors: [] };
@@ -32,19 +32,24 @@ export function scriptFor(s: GameState, defId: string, face: number): FaceScript
 export const scriptOf = (s: GameState, c: Card): FaceScript => (c.faceDown ? BLANK : scriptFor(s, c.def, c.face));
 
 export const typesOf = (s: GameState, c: Card) => parseTypeLine(faceOf(s, c).typeLine);
+/** Attached to another permanent, so it is shown with that one. Auras on a player or a graveyard card are not. */
+export const onPermanent = (s: GameState, c: Card) => !!c.attachedTo && s.cards[c.attachedTo]?.zone === "battlefield";
 export const isType = (s: GameState, c: Card, type: string) => typesOf(s, c).types.includes(type);
 export const isPermanentCard = (s: GameState, c: Card) => !isType(s, c, "instant") && !isType(s, c, "sorcery");
 
 const numeric = (v: string | undefined): number | null => (v === undefined ? null : /^-?\d+$/.test(v) ? Number(v) : 0);
 
-/** True for creatures whose printed toughness is "*": the app cannot know it, so they never die from 0 toughness. */
-export const hasVariableToughness = (s: GameState, c: Card) => {
+/** True when the app cannot know the real toughness ("*" it doesn't understand, or a 0/0 still waiting for its size), so it never dies from 0. */
+export const hasUnknownToughness = (s: GameState, c: Card) => {
+  if (c.unsized) return true;
   const t = faceOf(s, c).toughness;
-  return t !== undefined && !/^-?\d+$/.test(t);
+  if (t === undefined || /^-?\d+$/.test(t)) return false;
+  // Nobody tracks a dummy's hand, so its creatures get the benefit of the doubt.
+  return c.controller !== YOU || !scriptOf(s, c).statics.some((x) => x.kind === "setPT" && x.toughness !== undefined);
 };
 
 /** Characteristics without other cards' continuous effects. Used to decide what those effects apply to. */
-function baseChars(s: GameState, c: Card): Characteristics {
+function baseChars(s: GameState, c: Card, sized = true): Characteristics {
   const face = faceOf(s, c);
   const d = defOf(s, c);
   const keywords = [...scriptOf(s, c).keywords];
@@ -52,6 +57,14 @@ function baseChars(s: GameState, c: Card): Characteristics {
   const plus = (c.counters["+1/+1"] ?? 0) - (c.counters["-1/-1"] ?? 0);
   let power = numeric(face.power);
   let toughness = numeric(face.toughness);
+  // Not while counting for another size: that would go round in circles.
+  if (sized) {
+    for (const st of scriptOf(s, c).statics) {
+      if (st.kind !== "setPT") continue;
+      if (st.power !== undefined) power = evalAmount(s, st.power, { you: c.controller, source: c });
+      if (st.toughness !== undefined) toughness = evalAmount(s, st.toughness, { you: c.controller, source: c });
+    }
+  }
   if (power !== null && toughness !== null) {
     for (const m of c.mods) {
       power += m.power;
@@ -73,6 +86,7 @@ function baseChars(s: GameState, c: Card): Characteristics {
     tapped: c.tapped,
     attacking: c.attacking !== null,
     controller: c.controller,
+    isCommander: c.isCommander,
   };
 }
 
@@ -97,28 +111,62 @@ export function chars(s: GameState, c: Card): Characteristics {
       if (!applies) continue;
       base.keywords.push(...st.keywords);
       if (base.power !== null && base.toughness !== null && base.info.types.includes("creature")) {
-        base.power += simpleAmount(s, st.power, src);
-        base.toughness += simpleAmount(s, st.toughness, src);
+        base.power += evalAmount(s, st.power, { you: src.controller, source: src, other: st.affects === "attached" ? c.id : undefined });
+        base.toughness += evalAmount(s, st.toughness, { you: src.controller, source: src, other: st.affects === "attached" ? c.id : undefined });
       }
     }
   }
   return base;
 }
 
-/** Amounts usable in continuous effects (no targets or X). */
-function simpleAmount(s: GameState, a: Amount, src: Card): number {
+function zoneIds(s: GameState, zone: CountZone, you: string): string[] {
+  if (zone === "battlefield") return s.battlefield;
+  if (zone === "graveyards") return s.players.flatMap((p) => p.zones.graveyard);
+  if (zone === "opponentGraveyards") return s.players.filter((p) => p.id !== you).flatMap((p) => p.zones.graveyard);
+  return player(s, you).zones[zone];
+}
+
+export interface AmountContext {
+  you: string;
+  source?: Card | undefined;
+  /** What "other" leaves out, when that is not the source: the creature an Aura or Equipment is on. */
+  other?: string | undefined;
+  x?: number;
+  spent?: number;
+  /** The source is entering right now, so it does not count itself. */
+  entering?: boolean;
+}
+
+/** Every amount that does not depend on targets or on what a resolving effect refers to. Those are handled in resolve.ts. */
+export function evalAmount(s: GameState, a: Amount, o: AmountContext): number {
   if (typeof a === "number") return a;
-  if (typeof a === "object" && "count" in a) return countMatching(s, a.count, a.zone, src.controller, src.id) * (a.times ?? 1);
-  if (typeof a === "object" && "counters" in a) return src.counters[a.counters] ?? 0;
+  if (a === "X") return o.x ?? 0;
+  const here = o.source?.id ?? "";
+  const field = (f: Filter) => s.battlefield.filter((id) => !(o.entering && id === here) && !(f.other && id === (o.other ?? here)) && matches(bindFilter(f, o.source?.chosenType), baseChars(s, s.cards[id]!, false), o.you));
+  if ("count" in a) return (a.zone === "battlefield" ? field(a.count).length : countMatching(s, a.count, a.zone, o.you, here)) * (a.times ?? 1);
+  if ("sum" in a) return a.sum.reduce<number>((n, x) => n + evalAmount(s, x, o), 0) * (a.times ?? 1);
+  if ("counters" in a) return a.of === "self" ? (o.source?.counters[a.counters] ?? 0) : 0;
+  if ("playerCounters" in a) return player(s, o.you).counters[a.playerCounters] ?? 0;
+  if ("devotion" in a) return devotion(s, a.devotion);
+  if ("life" in a) return player(s, o.you).life;
+  if ("manaSpent" in a) return o.spent ?? 0;
+  if ("colorsAmong" in a) return new Set(field(a.colorsAmong).flatMap((id) => baseChars(s, s.cards[id]!, false).colors)).size;
+  if ("domain" in a) {
+    const lands = field({ types: ["land"], controller: "you" }).flatMap((id) => typesOf(s, s.cards[id]!).subtypes);
+    return ["plains", "island", "swamp", "mountain", "forest"].filter((t) => lands.includes(singular(t))).length;
+  }
+  if ("cardTypes" in a) return new Set(zoneIds(s, a.cardTypes, o.you).flatMap((id) => typesOf(s, s.cards[id]!).types).filter((t) => CARD_TYPES.includes(t))).size;
+  if ("attachments" in a) return s.battlefield.filter((id) => s.cards[id]!.attachedTo === here && matches(a.attachments, baseChars(s, s.cards[id]!, false), o.you)).length;
+  if ("greatest" in a) return Math.max(0, ...field(a.among).map((id) => baseChars(s, s.cards[id]!, false)[a.greatest] ?? 0));
   return 0;
 }
 
-export function countMatching(s: GameState, f: Filter, zone: "battlefield" | "graveyard" | "hand", you: string, source: string): number {
-  const ids = zone === "battlefield" ? s.battlefield : player(s, you).zones[zone];
+export function countMatching(s: GameState, f: Filter, zone: CountZone, you: string, source: string): number {
+  const ids = zoneIds(s, zone, you);
   const g = bindFilter(f, s.cards[source]?.chosenType);
   return ids.filter((id) => {
     if (f.other && id === source) return false;
-    return matches(g, baseChars(s, s.cards[id]!), you);
+    return matches(g, baseChars(s, s.cards[id]!, false), you);
   }).length;
 }
 

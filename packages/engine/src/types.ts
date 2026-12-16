@@ -44,6 +44,7 @@ export interface Filter {
   types?: string[];
   notTypes?: string[];
   subtypes?: string[];
+  notSubtypes?: string[];
   supertypes?: string[];
   notSupertypes?: string[];
   colors?: Color[];
@@ -65,21 +66,41 @@ export interface Filter {
   name?: string;
   /** Shares the creature type chosen for the source ("of the chosen type"). */
   chosenType?: boolean;
+  /** Your commander. */
+  commander?: boolean;
   /** At least one of these must also match ("artifact or Goblin"). */
   anyOf?: Filter[];
 }
 
 /** Something an effect acts on. Targets refer to choices made when the spell or ability was put on the stack. */
-export type Ref = "self" | "event" | "attached" | "chosen" | { target: number } | { all: Filter };
+/** "linked": cards this permanent exiled or put onto the battlefield with an effect marked `link`. */
+export type Ref = "self" | "event" | "attached" | "chosen" | "linked" | { target: number } | { all: Filter };
+
+/** "graveyard" and "hand" are the controller's own. */
+export type CountZone = "battlefield" | "graveyard" | "graveyards" | "opponentGraveyards" | "hand";
 
 export type Amount =
   | number
   | "X"
-  | { count: Filter; zone: "battlefield" | "graveyard" | "hand"; times?: number }
+  | { count: Filter; zone: CountZone; times?: number }
   | { stat: "power" | "toughness" | "cmc"; of: Ref }
   | { counters: string; of: Ref }
   | { greatest: "power" | "toughness" | "cmc"; among: Filter }
-  | { devotion: Color };
+  | { devotion: Color }
+  /** Counters the ability's controller has, such as experience. */
+  | { playerCounters: string }
+  /** "... plus ...", "each A and each B", "twice ...". */
+  | { sum: Amount[]; times?: number }
+  | { colorsAmong: Filter }
+  /** Basic land types among lands you control. */
+  | { domain: true }
+  /** Card types among the cards there (Tarmogoyf). */
+  | { cardTypes: "graveyard" | "graveyards" | "opponentGraveyards" }
+  | { life: true }
+  /** Attached to the source. */
+  | { attachments: Filter }
+  /** Mana spent to cast the card that is entering. */
+  | { manaSpent: true };
 
 export type Who = "you" | "opponents" | "each" | { target: number } | { controllerOf: Ref };
 
@@ -89,7 +110,13 @@ export type Condition =
   | { handSizeMax: number }
   | { count: Filter; zone: "battlefield" | "graveyard"; min: number }
   | { lifeMin: number }
-  | { kicked: true };
+  | { kicked: true }
+  /** "If an opponent controls more lands than you". */
+  | { opponentMore: Filter }
+  /** "If it had counters on it", for a trigger about a card leaving. */
+  | { eventHadCounters: true }
+  /** "If that card's mana value is less than or equal to ...". */
+  | { amount: Amount; atMost: Amount };
 
 export interface TokenSpec {
   name: string;
@@ -112,10 +139,12 @@ export type Effect =
   | { op: "loseLife"; who: Who; n: Amount }
   | { op: "damage"; to: Ref | "opponents" | "you" | "each"; n: Amount }
   | { op: "destroy"; what: Ref }
-  | { op: "exile"; what: Ref }
+  /** `until`: only until the source leaves the battlefield. `link`: the source remembers the cards as "linked". */
+  | { op: "exile"; what: Ref; until?: boolean; link?: boolean }
   | { op: "bounce"; what: Ref }
   | { op: "putOnLibrary"; what: Ref; position: "top" | "bottom" }
-  | { op: "sacrifice"; what: Ref }
+  /** You can only sacrifice your own permanents, unless `byController`: "that creature's controller sacrifices it". */
+  | { op: "sacrifice"; what: Ref; byController?: boolean }
   | { op: "sacrificeChoice"; filter: Filter; n: Amount }
   | { op: "tap"; what: Ref }
   | { op: "untap"; what: Ref }
@@ -130,9 +159,12 @@ export type Effect =
   /** The new tokens become "chosen". `size` sets power and toughness for X/X tokens. */
   | { op: "token"; n: Amount; token: TokenSpec; size?: Amount; tapped?: boolean; who?: Who }
   | { op: "counter"; what: Ref; kind: string; n: Amount }
+  /** "You get an experience counter." */
+  | { op: "playerCounter"; who: Who; kind: string; n: Amount }
   | { op: "pump"; what: Ref; power: Amount; toughness: Amount; keywords: string[]; negative?: boolean }
   | { op: "counterSpell"; target: number }
-  | { op: "returnToBattlefield"; what: Ref; tapped?: boolean }
+  /** Under your control, or its owner's with `owner`. `attach`: the source becomes an Aura attached to it (Animate Dead). */
+  | { op: "returnToBattlefield"; what: Ref; tapped?: boolean; owner?: boolean; attach?: boolean; link?: boolean }
   | { op: "exileTop"; who: Who; n: Amount }
   | { op: "nameCard" }
   | { op: "revealUntilNamed"; rest: "exile" | "graveyard" }
@@ -227,17 +259,25 @@ export interface ActivatedAbility {
 
 export const TRIGGER_EVENTS = [
   "enters", "dies", "leaves", "attacks", "combatDamagePlayer", "cast", "draw", "gainLife", "sacrifice", "discard",
-  "upkeep", "drawStep", "main1", "combat", "end", "chapter", "youAttack",
+  "upkeep", "drawStep", "main1", "combat", "end", "chapter", "youAttack", "plusCounters",
+  // A card going to a graveyard from any zone (dying included), and one leaving it.
+  "toGraveyard", "leavesGraveyard",
 ] as const;
 export type TriggerEvent = (typeof TRIGGER_EVENTS)[number];
 
 export interface TriggeredAbility {
   text: string;
   event: TriggerEvent;
-  /** "self": only this card. "selfOr": this card or a match of `filter`. "attached": what this is attached to. "any": no card condition. */
-  subject: "self" | "attached" | "selfOr" | "match" | "any";
+  /** "self": only this card. "selfOr": this card or a match of `filter`. "attached": what this is attached to. "linked": a card this remembers. "any": no card condition. */
+  subject: "self" | "attached" | "linked" | "selfOr" | "match" | "any";
   filter?: Filter;
   chapters?: number[];
+  /** For "toGraveyard": where the card has to come from. */
+  from?: "library" | "notBattlefield";
+  /** Whose graveyard: "put into your graveyard". */
+  owner?: "you" | "opponent";
+  /** One of several conditions of the same ability ("A, or B"): one event never triggers it twice. */
+  alt?: boolean;
   /** "One or more ...": triggers once however many cards are involved. */
   batch?: boolean;
   optional?: boolean;
@@ -256,12 +296,16 @@ export type StaticAbility =
       keywords: string[];
       text: string;
     }
+  /** "~'s power and toughness are each equal to ...". Works in every zone. */
+  | { kind: "setPT"; power?: Amount; toughness?: Amount; text: string }
   | { kind: "costReduction"; filter: Filter; n: number; text: string }
-  | { kind: "selfReduction"; per: Filter; zone: "battlefield" | "graveyard"; n: number; text: string }
+  | { kind: "selfReduction"; per: Filter; zone: Exclude<CountZone, "hand">; n: number; text: string }
   | { kind: "extraLand"; n: number; text: string }
   | { kind: "noMaxHand"; text: string }
-  | { kind: "noUntap"; text: string }
-  | { kind: "doubleTokens"; text: string };
+  | { kind: "noUntap"; affects?: "attached"; text: string }
+  | { kind: "doubleTokens"; text: string }
+  /** "Each other Angel you control enters with an additional +1/+1 counter on it for each Angel you already control." */
+  | { kind: "othersEnterWith"; affects: Filter; counter: string; n: Amount; text: string };
 
 export type EntersTapped =
   | "always"
@@ -278,7 +322,8 @@ export interface FaceScript {
   triggered: TriggeredAbility[];
   statics: StaticAbility[];
   entersTapped?: EntersTapped;
-  entersCounters?: { kind: string; n: Amount }[];
+  /** `kicked`: only if it was kicked. */
+  entersCounters?: { kind: string; n: Amount; kicked?: boolean }[];
   flashback?: string;
   kicker?: string;
   enchant?: TargetSpec;
@@ -323,7 +368,20 @@ export interface Card {
   damage: number;
   deathtouched: boolean;
   mods: StatMod[];
+  /** Usually a permanent. Auras can also be on a player, or (Animate Dead) on a card in a graveyard. */
   attachedTo: string | null;
+  /** A 0/0 whose real size the app can't work out. It doesn't die until it has been given one. */
+  unsized?: boolean;
+  /** An Aura that entered without being cast: you still have to choose what it enchants. */
+  askHost?: boolean;
+  /** An Aura the app can't attach by itself. It stays until you attach it, instead of going to the graveyard. */
+  loose?: boolean;
+  /** Not printed as an Aura, but became one (Necromancy). */
+  aura?: boolean;
+  /** Cards this put somewhere and refers back to. Forgotten when they move again. */
+  linked?: string[];
+  /** Cards exiled until this leaves the battlefield. */
+  holds?: string[];
   attacking: string | null;
   blocking: string | null;
   /** Was blocked this combat, even if the blocker is gone. */
@@ -368,12 +426,18 @@ export interface StackItem {
   modes?: ModeChoice;
   x: number;
   kicked: boolean;
+  /** Mana spent to cast it. */
+  spent?: number;
   eventCard: string | null;
+  /** What the source was linked to when it left. */
+  linked?: string[];
   /** Triggered abilities still waiting for modes or targets. */
   unannounced?: boolean;
   optional?: boolean;
   isCopy?: boolean;
   exileOnResolve?: boolean;
+  /** The card that caused a trigger had counters on it at that moment. */
+  eventHadCounters?: boolean;
 }
 
 export type Pending =
@@ -387,6 +451,7 @@ export type Pending =
   | { kind: "manual"; title: string; text: string; cardId: string }
   | { kind: "commander"; title: string; cardId: string }
   | { kind: "creatureType"; title: string; cardId: string }
+  | { kind: "host"; title: string; cardId: string; from: string[]; min: number; max: number }
   | { kind: "legend"; title: string; from: string[]; min: number; max: number }
   | { kind: "handSize"; title: string; from: string[]; min: number; max: number };
 
@@ -464,6 +529,8 @@ export interface GameState {
   triggers: StackItem[];
   resolution: Resolution | null;
   pending: Pending | null;
+  /** Triggered abilities resolve by themselves unless this is false. */
+  autoResolve?: boolean;
   drewFromEmpty: boolean;
   result: string | null;
   log: LogEntry[];

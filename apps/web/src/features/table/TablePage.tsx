@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { attackReason, defOf, isPermanentCard, isType, legalTargets, MANA_TYPES, nameOf, playOptions, poolTotal, STEP_LABELS, STEPS } from "@mdl/engine";
+import { attackReason, defOf, isPermanentCard, isType, legalTargets, MANA_TYPES, nameOf, onPermanent, playOptions, poolTotal, STEP_LABELS, STEPS, typesOf } from "@mdl/engine";
 import type { Card, GameState, ManaType, Pending, Player, PlayerZone, PlayOption, Step } from "@mdl/engine";
 import { Keyboard, Minus, Plus, Redo2, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -173,7 +173,7 @@ function Table({ g }: { g: GameView }) {
         { label: c.tapped ? "Untap" : "Tap", hint: "T", run: () => void act({ type: "tap", ids: [id], tapped: !c.tapped }, byHand) },
         { label: "Add a +1/+1 counter", run: () => void act({ type: "counter", id, kind: "+1/+1", delta: 1 }) }, { label: "Counters…", run: () => setDialog({ kind: "counter", id }) },
         { label: "Change power, toughness or keywords…", run: () => setDialog({ kind: "stats", id }) },
-        { label: c.attachedTo ? `Detach from ${nameOf(s, c.attachedTo)}` : "Attach to…", run: () => c.attachedTo ? void act({ type: "attach", id, to: null }, byHand) : setPicking({ text: `Attach ${nameOf(s, id)} to`, ok: (x) => x !== id && s.cards[x]?.zone === "battlefield", done: (to) => void act({ type: "attach", id, to }, byHand) }) },
+        { label: c.attachedTo ? `Detach from ${nameOf(s, c.attachedTo)}` : "Attach to…", run: () => c.attachedTo ? void act({ type: "attach", id, to: null }, byHand) : setPicking({ text: `Attach ${nameOf(s, id)} to`, ok: (x) => x !== id && (s.cards[x]?.zone === "battlefield" || (typesOf(s, c).subtypes.includes("aura") && s.players.some((pl) => pl.id === x))), done: (to) => void act({ type: "attach", id, to }, byHand) }) },
         { label: "Make a token copy", run: () => void act({ type: "copy", id }) },
         ...faces.map(({ f, face }) => ({ label: `Turn to ${f.name}`, run: () => void act({ type: "flip", id, face }, byHand) })),
         { label: c.faceDown ? "Turn face up" : "Turn face down", run: () => void act({ type: "faceDown", id, faceDown: !c.faceDown }, byHand) },
@@ -209,7 +209,7 @@ function Table({ g }: { g: GameView }) {
   const onField = (x: string) => s.cards[x]?.zone === "battlefield";
   const tools: HandTools = {
     token: (start) => setDialog({ kind: "token", player: YOU, start }),
-    counters: () => setPicking({ text: "Put counters on which card?", ok: onField, done: (id) => setDialog({ kind: "counter", id }) }),
+    counters: () => setPicking({ text: "Put counters on which card or player?", ok: (x) => onField(x) || s.players.some((pl) => pl.id === x), done: (id) => setDialog({ kind: "counter", id }) }),
     stats: () => setPicking({ text: "Change which card?", ok: onField, done: (id) => setDialog({ kind: "stats", id }) }),
     life: () => setDialog({ kind: "life", player: YOU }),
     draw: () => setDialog({ kind: "draw" }),
@@ -237,6 +237,11 @@ function Table({ g }: { g: GameView }) {
     ]);
   };
   const clickPlayer = (pl: Player) => (e: React.MouseEvent): void => {
+    if (picking) {
+      if (!picking.ok(pl.id)) return;
+      picking.done(pl.id);
+      return setPicking(null);
+    }
     if (targeting) return legal.has(pl.id) ? choose(pl.id) : toast(`That isn't a legal ${targeting.specs[targets.length]!.text}.`);
     if (choosingAttack && pl.isDummy && !pl.lost) return setDefender(pl.id);
     playerMenu(pl)(e);
@@ -280,7 +285,7 @@ function Table({ g }: { g: GameView }) {
     if (c && k === "t" && c.zone === "battlefield") void act({ type: "tap", ids: [c.id], tapped: !c.tapped });
   });
 
-  const mine = s.battlefield.filter((x) => s.cards[x]!.controller === YOU && !s.cards[x]!.attachedTo);
+  const mine = s.battlefield.filter((x) => s.cards[x]!.controller === YOU && !onPermanent(s, s.cards[x]!));
   const is = (x: string, type: string) => isType(s, s.cards[x]!, type);
   const creatures = mine.filter((x) => is(x, "creature"));
   const lands = mine.filter((x) => !is(x, "creature") && is(x, "land"));
@@ -300,7 +305,7 @@ function Table({ g }: { g: GameView }) {
         <span className="flex-none text-muted">{s.turn ? `Turn ${s.turn}` : "Opening hand"}</span>
         <div className="ml-auto flex flex-none items-center gap-2">
           <button className="btn" title="Create a token (K)" disabled={!handsFree} onClick={() => tools.token()}>Create token</button>
-          <button className="btn" title="Add or remove counters (C over a card)" disabled={!handsFree || !s.battlefield.length} onClick={tools.counters}>Counters</button>
+          <button className="btn" title="Add or remove counters on a card or player (C over a card)" disabled={!handsFree} onClick={tools.counters}>Counters</button>
           <Segmented label="Mode" value={s.mode} onChange={(mode) => void act({ type: "setMode", mode })} options={[{ value: "rules", label: "Rules" }, { value: "tabletop", label: "Tabletop" }]} />
           <button className="btn btn-icon" aria-label="Undo" title="Undo (Ctrl Z)" disabled={!g.canUndo} onClick={() => void undo()}><Undo2 size={17} /></button>
           <button className="btn btn-icon" aria-label="Redo" title="Redo (Ctrl Y)" disabled={!g.canRedo} onClick={() => void redo()}><Redo2 size={17} /></button>
@@ -315,7 +320,7 @@ function Table({ g }: { g: GameView }) {
           {s.players.length > 1 && (
             <div className="flex max-h-[30%] flex-none gap-2 p-2 pb-0">
               {s.players.slice(1).map((pl) => {
-                const perms = s.battlefield.filter((x) => s.cards[x]!.controller === pl.id && !s.cards[x]!.attachedTo);
+                const perms = s.battlefield.filter((x) => s.cards[x]!.controller === pl.id && !onPermanent(s, s.cards[x]!));
                 const hot = targeting ? legal.has(pl.id) : choosingAttack && !pl.lost;
                 return (
                   <DropZone key={pl.id} t={t} to={{ zone: "battlefield", player: pl.id }} aria-label={pl.name} className={`min-w-0 flex-1 overflow-y-auto rounded-lg border bg-panel p-2 ${choosingAttack && target === pl.id ? "border-gold" : hot ? "border-teal" : "border-line"} ${pl.lost ? "opacity-50" : ""}`}>
@@ -356,7 +361,7 @@ function Table({ g }: { g: GameView }) {
             <Sheet title={`${targeting.title}: choose ${targeting.specs[targets.length]?.text ?? "targets"}${targeting.specs.length > 1 ? ` (${Math.min(targets.length + 1, targeting.specs.length)} of ${targeting.specs.length})` : ""}`}
               footer={<><span className="mr-auto text-muted">Click something outlined on the table{[...legal].some((x) => s.stack.some((i) => i.id === x)) ? " or the stack" : ""}.</span>{targeting.specs[targets.length]?.optional && <button className="btn" onClick={() => choose(null)}>Skip</button>}<button className="btn" onClick={() => void undo()}>Cancel</button></>} />
           )}
-          {picking && <Sheet title={picking.text} footer={<><span className="mr-auto text-muted">Click a card on the table.</span><button className="btn" onClick={() => setPicking(null)}>Cancel</button></>} />}
+          {picking && <Sheet title={picking.text} footer={<><span className="mr-auto text-muted">{picking.ok(YOU) ? "Click a card on the table, or a player's name." : "Click a card on the table."}</span>{picking.ok(YOU) && <button className="btn" onClick={() => { picking.done(YOU); setPicking(null); }}>{me.name}</button>}<button className="btn" onClick={() => setPicking(null)}>Cancel</button></>} />}
           {p && !targeting && !picking && !(view && p.kind === "manual") && <PendingPanel s={s} p={p as Pending} tools={tools} />}
           {!p && s.phase === "mulligan" && <OpeningHand s={s} t={t} />}
           {view && !picking && (!p || p.kind === "manual") && ("look" in view ? (
@@ -504,6 +509,11 @@ function Side({ s, t, targets, onTarget }: { s: GameState; t: TableApi; targets:
     <aside className="flex w-56 flex-none flex-col border-l border-line bg-panel">
       <DropZone t={t} to={{ zone: "stack", player: YOU }} className="max-h-[55%] overflow-y-auto border-b border-line p-3" aria-label="The stack">
         <h2 className="mb-1 font-bold">Stack</h2>
+        {s.mode === "rules" && (
+          <label className="mb-2 flex items-center gap-2 text-sm" title="Turn this off to respond to your own triggers, for example to cast Demonic Consultation with Thassa's Oracle's trigger waiting.">
+            <input type="checkbox" checked={s.autoResolve !== false} onChange={(e) => void act({ type: "autoResolve", on: e.target.checked })} /> Resolve triggers automatically
+          </label>
+        )}
         {!s.stack.length && <p className="text-sm text-muted">Empty</p>}
         <ol className="space-y-2">
           {[...s.stack].reverse().map((i, n) => {

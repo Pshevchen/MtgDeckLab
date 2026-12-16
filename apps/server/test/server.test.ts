@@ -37,7 +37,7 @@ beforeEach(async () => {
 
 /** A legal 100-card Meren deck. */
 const merenCards = (): DeckCard[] => {
-  const picks = Object.values(DEFS).filter((d) => d.name !== "Meren of Clan Nel Toth" && d.name !== "Black Lotus" && d.colorIdentity.every((c) => "BG".includes(c)) && !/Basic/.test(d.faces[0]!.typeLine));
+  const picks = Object.values(DEFS).filter((d) => d.name !== "Meren of Clan Nel Toth" && d.name !== "Black Lotus" && d.colorIdentity.every((c) => "BG".includes(c)) && !/Basic/.test(d.faces[0]!.typeLine)).slice(0, 45);
   return [
     { id: id("Meren of Clan Nel Toth"), qty: 1, board: "commander" }, ...picks.map((d) => ({ id: d.id, qty: 1, board: "main" as const })), { id: id("Swamp"), qty: 50, board: "main" },
     { id: id("Forest"), qty: 49 - picks.length, board: "main" },
@@ -126,7 +126,7 @@ describe("search", () => {
     expect(names("id<=u t:instant")).toEqual(expect.arrayContaining(["Opt", "Counterspell"]));
     expect(names("id<=u t:instant")).not.toContain("Murder");
     expect(names("(opt or ponder) -t:instant")).toEqual(["Ponder"]);
-    expect(names("is:commander c=b")).toEqual([]);
+    expect(names("is:commander c=b").sort()).toEqual(["Syr Konrad, the Grim", "Tormod, the Desecrator"]);
     expect(names("is:commander id=bg").sort()).toEqual(["Grakmaw, Skyclave Ravager", "Meren of Clan Nel Toth"]);
   });
   it("explains mistakes and is safe with odd input", () => {

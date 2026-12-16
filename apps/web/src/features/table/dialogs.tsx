@@ -155,14 +155,19 @@ function Which({ s, id, all, onChange }: { s: GameState; id: string; all: boolea
 }
 
 const COUNTERS = ["+1/+1", "-1/-1", "loyalty", "charge", "oil", "shield", "stun", "lore", "time"];
+const PLAYER_COUNTERS = ["experience", "energy", "poison"];
 
+/** Counters on a card, or on a player when `id` is a player. */
 export function CounterDialog({ s, id, onClose }: { s: GameState; id: string; onClose: () => void }) {
-  const has = Object.entries(s.cards[id]?.counters ?? {}).filter(([, k]) => k);
-  const [kind, setKind] = useState(has[0]?.[0] ?? "+1/+1");
+  const pl = s.players.find((x) => x.id === id);
+  const kinds = pl ? PLAYER_COUNTERS : COUNTERS;
+  const has = Object.entries((pl ?? s.cards[id])?.counters ?? {}).filter(([, k]) => k);
+  const [kind, setKind] = useState(has[0]?.[0] ?? (pl?.isDummy ? "poison" : kinds[0]!));
   const [n, setN] = useState(1);
   const [all, setAll] = useState(false);
   const apply = (sign: 1 | -1) => {
     onClose();
+    if (pl) return void act({ type: "playerCounter", player: id, kind: kind.trim().toLowerCase(), delta: n * sign });
     void act((all ? twins(s, id) : [id]).map((x) => ({ type: "counter" as const, id: x, kind: kind.trim().toLowerCase(), delta: n * sign })));
   };
   const ok = !!kind.trim() && n > 0;
@@ -170,12 +175,12 @@ export function CounterDialog({ s, id, onClose }: { s: GameState; id: string; on
     <Dialog title={`Counters on ${nameOf(s, id)}`} onClose={onClose} width={480} footer={<><button className="btn" disabled={!ok} onClick={() => apply(-1)}>Remove {n}</button><button className="btn btn-primary" disabled={!ok} onClick={() => apply(1)}>Add {n}</button></>}>
       <div className="space-y-4">
         <p className="text-muted">{has.length ? `Now: ${has.map(([k, v]) => `${v} ${k}`).join(", ")}.` : "No counters yet."}</p>
-        <div className="flex flex-wrap gap-2">{COUNTERS.map((k) => <button key={k} className={`btn btn-sm ${kind === k ? "border-gold" : ""}`} aria-pressed={kind === k} onClick={() => setKind(k)}>{k}</button>)}</div>
+        <div className="flex flex-wrap gap-2">{kinds.map((k) => <button key={k} className={`btn btn-sm ${kind === k ? "border-gold" : ""}`} aria-pressed={kind === k} onClick={() => setKind(k)}>{k}</button>)}</div>
         <div className="flex gap-4">
           <div className="flex-1"><Field label="Kind"><input className="input" maxLength={40} value={kind} onChange={(e) => setKind(e.target.value)} /></Field></div>
           <div><span className="label">How many</span><Stepper label="How many" value={n} onChange={setN} min={1} max={99} /></div>
         </div>
-        <Which s={s} id={id} all={all} onChange={setAll} />
+        {!pl && <Which s={s} id={id} all={all} onChange={setAll} />}
       </div>
     </Dialog>
   );
